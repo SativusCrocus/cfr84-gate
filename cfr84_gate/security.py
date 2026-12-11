@@ -1,4 +1,4 @@
-"""Authentication, tenant isolation, cryptographic webhook verification, and magic-link token hardening."""
+"""Authentication, tenant isolation, server-side webhook binding, rate limiting, and cryptographic signature verification."""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ import hashlib
 import hmac
 import json
 import os
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import Header, HTTPException, Request
+from sqlalchemy import and_, select
+from sqlalchemy.orm import Session
+
+from cfr84_gate.models import TenantWebhookBinding
 
 STATUTORY_VALIDATION_NOTICE = (
     "INDEPENDENT VALIDATION NOTICE: Calculations implement 40 CFR Part 84 Subpart C "
@@ -99,7 +105,6 @@ class APIKeyRegistry:
                 return TenantContext(tenant_id="default", role="dev")
             raise HTTPException(status_code=401, detail="Missing API key (provide X-API-Key or Bearer token).")
 
-        # Constant-time scan across configured keys to prevent timing side-channels
         matched: Optional[TenantContext] = None
         for configured_key, ctx in self._keys.items():
             if hmac.compare_digest(raw_key, configured_key):
@@ -121,11 +126,67 @@ def extract_bearer_or_api_key(
     return None
 
 
+# --- Trusted Server-Side Webhook-to-Tenant Resolution ---
+
+
+def resolve_trusted_webhook_binding(
+    session: Session,
+    provider: str,
+    external_key: str,
+) -> TenantWebhookBinding:
+    """Resolve tenant_id & facility_id strictly from server-side DB bindings (never caller-supplied headers)."""
+    normalized = external_key.strip().lower() if provider == "INBOUND_EMAIL" else external_key.strip()
+    binding = (
+        session.execute(
+            select(TenantWebhookBinding).where(
+                and_(
+                    TenantWebhookBinding.provider == provider,
+                    TenantWebhookBinding.external_key == normalized,
+                    TenantWebhookBinding.active.is_(True),
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if not binding:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Unregistered webhook source ({provider}: {normalized!r}). Register a server-side binding first.",
+        )
+    return binding
+
+
+# --- Sliding-Window Public Endpoint Rate Limiter ---
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe per-IP sliding-window rate limiter for public endpoints."""
+
+    def __init__(self, max_requests: int = 30, window_seconds: int = 60) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {}
+
+    def check(self, key: str, now: Optional[float] = None) -> tuple[bool, int]:
+        ts = now if now is not None else time.monotonic()
+        cutoff = ts - self.window_seconds
+        with self._lock:
+            q = self._buckets.setdefault(key, deque())
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= self.max_requests:
+                retry_after = max(1, int(self.window_seconds - (ts - q[0])))
+                return False, retry_after
+            q.append(ts)
+            return True, 0
+
+
 # --- Cryptographic Webhook Signature Verifiers ---
 
 
 def compute_qbo_signature(raw_body: bytes, verifier_token: str) -> str:
-    """Compute Intuit QuickBooks Online HMAC-SHA256 base64 signature."""
     digest = hmac.new(verifier_token.encode("utf-8"), raw_body, hashlib.sha256).digest()
     return base64.b64encode(digest).decode("ascii")
 
@@ -147,7 +208,6 @@ def compute_svix_signature(
     svix_timestamp: str,
     secret: str,
 ) -> str:
-    """Compute Resend / Svix v1 HMAC-SHA256 signature."""
     secret_key = secret[6:] if secret.startswith("whsec_") else secret
     try:
         key_bytes = base64.b64decode(secret_key)
@@ -178,11 +238,46 @@ def verify_resend_svix_signature(
         return False
 
     expected = compute_svix_signature(raw_body, svix_id, svix_timestamp, secret)
-    # Svix header can contain space-delimited versioned signatures: "v1,abc v1,def"
     for candidate in svix_signature.split(" "):
         if hmac.compare_digest(candidate.strip(), expected):
             return True
     return False
+
+
+def compute_stripe_signature(raw_body: bytes, timestamp: str, webhook_secret: str) -> str:
+    signed_payload = f"{timestamp}.".encode("utf-8") + raw_body
+    sig_hex = hmac.new(webhook_secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+    return f"t={timestamp},v1={sig_hex}"
+
+
+def verify_stripe_signature(
+    raw_body: bytes,
+    stripe_signature: Optional[str],
+    webhook_secret: str,
+    tolerance_seconds: int = 300,
+    now_ts: Optional[int] = None,
+) -> bool:
+    if not stripe_signature or not webhook_secret:
+        return False
+    parts: dict[str, list[str]] = {}
+    for item in stripe_signature.split(","):
+        if "=" in item:
+            k, v = item.strip().split("=", 1)
+            parts.setdefault(k, []).append(v)
+    timestamps = parts.get("t")
+    v1_sigs = parts.get("v1")
+    if not timestamps or not v1_sigs:
+        return False
+    try:
+        ts_int = int(timestamps[0])
+    except ValueError:
+        return False
+    current = now_ts if now_ts is not None else int(time.time())
+    if abs(current - ts_int) > tolerance_seconds:
+        return False
+    signed_payload = f"{timestamps[0]}.".encode("utf-8") + raw_body
+    expected_hex = hmac.new(webhook_secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(sig, expected_hex) for sig in v1_sigs)
 
 
 def verify_shared_webhook_secret(provided: Optional[str], expected: str) -> bool:
@@ -197,10 +292,6 @@ def verify_inbound_email_webhook_request(
     webhook_secrets: dict[str, str],
     require_signatures: bool = True,
 ) -> str:
-    """Verify inbound email webhook signature for Postmark, Resend (Svix), or SES.
-
-    Returns the verified provider name or raises HTTPException(401).
-    """
     postmark_secret = webhook_secrets.get("postmark", "")
     resend_secret = webhook_secrets.get("resend", "")
     ses_secret = webhook_secrets.get("ses", "")
@@ -209,7 +300,6 @@ def verify_inbound_email_webhook_request(
     if not has_any_secret and not require_signatures:
         return "UNVERIFIED_DEV"
 
-    # 1. Resend / Svix
     svix_sig = request.headers.get("svix-signature")
     if svix_sig and resend_secret:
         ok = verify_resend_svix_signature(
@@ -223,14 +313,12 @@ def verify_inbound_email_webhook_request(
             return "RESEND"
         raise HTTPException(status_code=401, detail="Invalid Resend/Svix webhook signature.")
 
-    # 2. Postmark shared header secret
     pm_header = request.headers.get("x-postmark-webhook-secret")
     if pm_header and postmark_secret:
         if verify_shared_webhook_secret(pm_header, postmark_secret):
             return "POSTMARK"
         raise HTTPException(status_code=401, detail="Invalid Postmark webhook secret.")
 
-    # 3. SES / SNS shared header secret
     ses_header = request.headers.get("x-ses-webhook-secret")
     if ses_header and ses_secret:
         if verify_shared_webhook_secret(ses_header, ses_secret):

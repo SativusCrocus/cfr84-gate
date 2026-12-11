@@ -1,9 +1,14 @@
-"""Core 3-table SQLAlchemy 2.0 persistence layer for cfr84-gate with tenant isolation & hardened magic-link tokens.
+"""SQLAlchemy 2.0 persistence layer for cfr84-gate.
 
-Tables:
-  1. circuits           - Baseline asset register & facility-locked leak-rate method (§ 84.106(l)(1))
-  2. events_ledger      - Append-only service, test & audit ledger (§ 84.106(l)(2)-(12))
-  3. compliance_clocks  - Active repair, verification, inspection & ALD deadlines
+Core statutory tables:
+  1. circuits               - Baseline asset register & facility-locked leak-rate method (§ 84.106(l)(1))
+  2. events_ledger          - Append-only service, test & audit ledger (§ 84.106(l)(2)-(12))
+  3. compliance_clocks      - Active repair, verification, inspection & ALD deadlines
+
+Production control-plane tables:
+  4. tenant_webhook_bindings - Trusted server-side QBO realm / inbound email -> tenant_id + facility_id mapping
+  5. tenant_oauth_tokens     - OAuth2 access & refresh tokens for automated QBO token rotation
+  6. tenant_subscriptions    - $49/site/month Stripe subscription entitlements
 """
 
 from __future__ import annotations
@@ -20,8 +25,10 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
@@ -106,7 +113,6 @@ class EventLedger(Base):
     leak_location_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     defects_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     calc_snapshot_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    # Hardened baseline confirmation magic-link fields (SHA-256 hash only; expiry, revocation, single-use)
     baseline_token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, unique=True, index=True)
     baseline_token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     baseline_token_revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -137,7 +143,6 @@ class ComplianceClock(Base):
     clock_type: Mapped[str] = mapped_column(String(40), nullable=False)
     due_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="OPEN", index=True)
-    # Hardened magic-link fields (SHA-256 hash only; expiry, revocation, single-use replay protection)
     completion_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     token_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     token_revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -153,6 +158,59 @@ class ComplianceClock(Base):
     __table_args__ = (
         Index("ix_clocks_tenant_facility", "tenant_id", "facility_id"),
     )
+
+
+class TenantWebhookBinding(Base):
+    """Trusted server-side mapping from external webhook identity (QBO realmId / intake email) to tenant_id."""
+
+    __tablename__ = "tenant_webhook_bindings"
+
+    binding_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)  # QBO_REALM | INBOUND_EMAIL
+    external_key: Mapped[str] = mapped_column(String(256), nullable=False)  # realmId or lowercase email
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    facility_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("provider", "external_key", name="uq_webhook_binding_provider_key"),
+    )
+
+
+class TenantOAuthToken(Base):
+    """OAuth2 access & refresh token store for automated QuickBooks Online token rotation."""
+
+    __tablename__ = "tenant_oauth_tokens"
+
+    token_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="QBO")
+    realm_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    access_token: Mapped[str] = mapped_column(Text, nullable=False)
+    refresh_token: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "provider", "realm_id", name="uq_oauth_tenant_provider_realm"),
+    )
+
+
+class TenantSubscription(Base):
+    """$49/site/month Stripe subscription entitlements per tenant."""
+
+    __tablename__ = "tenant_subscriptions"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    stripe_customer_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    stripe_subscription_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, unique=True)
+    plan_code: Mapped[str] = mapped_column(String(64), nullable=False, default="ap_gate_49_site_mo")
+    unit_price_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=4900)
+    site_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="TRIALING")
+    current_period_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 def build_engine(database_url: Optional[str] = None):

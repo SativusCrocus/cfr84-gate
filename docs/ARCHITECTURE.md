@@ -1,4 +1,4 @@
-# V2 architecture and trust boundaries
+# V2.1 architecture and trust boundaries
 
 ![Animated system architecture](assets/architecture.svg)
 
@@ -6,13 +6,14 @@
 flowchart LR
   A[Provider webhook] --> B[Signature / secret verification]
   C[API key + CSV] --> D[Tenant / facility checks]
-  B --> E[Hash + archive]
+  B --> S[Trusted binding lookup]
+  S --> E[Hash + archive]
   E --> F{Structured JSON or PDF}
   F -->|PDF| G[Gemini then Claude escalation]
   F -->|JSON| H[Schema validation]
   G --> H
   H --> I{Invoice completeness}
-  I -->|Incomplete| J[QBO note / dry run]
+  I -->|Incomplete| J[QBO quarantine / dry run]
   I -->|Complete| K{Known circuit?}
   D --> K
   K -->|Unknown| L[Expiring baseline token]
@@ -21,7 +22,11 @@ flowchart LR
   M --> N[(Tenant ledger + clocks)]
   N --> O[Audit ZIP / XLSX]
   N --> P[Hashed clock token]
-  Q[Public backfill scanner] --> R[Stateless deterministic comparison]
+  Q[Public backfill scanner] --> T[Request cap and quota]
+  T --> R[Stateless deterministic comparison]
+  U[Stripe signed webhook] --> V[(Subscription records)]
+  W[QBO OAuth refresh] --> J
+  N --> X[R2 retention HEAD check]
 ```
 
 - `security.py`: API key registry, verification functions and token helpers.
@@ -32,4 +37,4 @@ flowchart LR
 - `models.py` and `exporter.py`: SQLAlchemy records, audit ZIP and HAWK-oriented workbook.
 - `scanner_ui.py`: browser interface for the no-login backfill calculator.
 
-Provider signatures do not establish tenant authorization by themselves. The current tenant-routing implementation must be replaced by trusted provider/realm configuration before multi-tenant deployment. QBO note updates and R2 retention are external effects tested with mocked HTTP, not validated live. The public scanner is a separate calculation path; it does not archive a submitted invoice or create a subscription. See [SECURITY.md](../SECURITY.md).
+Provider signatures are followed by a server-side realm/address binding lookup. Operator provisioning must verify ownership before registration. QBO quarantine, R2 retention and Stripe billing are simulated in local tests, not independently validated live. A Stripe subscription record is not an enforced entitlement. The public scanner does not archive submitted invoices. See [SECURITY.md](../SECURITY.md).

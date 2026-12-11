@@ -27,6 +27,8 @@ KEY_TENANT_A = "sk_live_tenant_a"
 KEY_TENANT_B = "sk_live_tenant_b"
 QBO_SECRET = "qbo_prod_verifier_999"
 RESEND_SECRET = "whsec_" + base64.b64encode(b"resend_svix_test_secret_32bytes!").decode("ascii")
+REALM_A = "9341452100"
+EMAIL_A = "site-fac_ca_oakland_04@ingest.cfr84.app"
 
 
 def test_api_authentication_and_strict_tenant_isolation(tmp_path: Path):
@@ -74,16 +76,35 @@ def test_api_authentication_and_strict_tenant_isolation(tmp_path: Path):
 
 
 def test_webhook_signature_verification_qbo_and_resend_svix(tmp_path: Path):
+    registry = APIKeyRegistry(keys={KEY_TENANT_A: {"tenant_id": "tenant_a"}})
     app = create_app(
         database_url=f"sqlite:///{tmp_path / 'sig.db'}",
         vault_dir=str(tmp_path / "vault"),
+        api_key_registry=registry,
         webhook_secrets={"qbo": QBO_SECRET, "resend": RESEND_SECRET},
         require_webhook_signatures=True,
     )
     client = TestClient(app)
+    auth = {"X-API-Key": KEY_TENANT_A}
+    assert (
+        client.post(
+            "/tenants/webhook-bindings",
+            headers=auth,
+            json={"provider": "QBO_REALM", "external_key": REALM_A, "facility_id": "fac_ca_oakland_04"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/tenants/webhook-bindings",
+            headers=auth,
+            json={"provider": "INBOUND_EMAIL", "external_key": EMAIL_A, "facility_id": "fac_ca_oakland_04"},
+        ).status_code
+        == 200
+    )
 
     lump = json.loads((FIXTURES / "invoice_lump_sum_trap.json").read_text())
-    qbo_raw = json.dumps({"facility_id": "fac_ca_oakland_04", "bill_id": "77", "invoice_event": lump}).encode()
+    qbo_raw = json.dumps({"realmId": REALM_A, "bill_id": "77", "invoice_event": lump}).encode()
 
     # Forged / missing QBO signature -> 401
     assert client.post("/webhooks/qbo", content=qbo_raw, headers={"Content-Type": "application/json"}).status_code == 401
@@ -113,7 +134,7 @@ def test_webhook_signature_verification_qbo_and_resend_svix(tmp_path: Path):
             "type": "email.received",
             "data": {
                 "from": "billing@vendor.example",
-                "to": ["site-fac_ca_oakland_04@ingest.cfr84.app"],
+                "to": [EMAIL_A],
                 "subject": "Office supplies receipt",
                 "text": "Paper towels",
                 "attachments": [],
@@ -154,21 +175,36 @@ def test_webhook_signature_verification_qbo_and_resend_svix(tmp_path: Path):
     assert r_stale.status_code == 401
 
 
-def test_live_qbo_client_executes_sparse_bill_hold():
-    """Verify QBOClient performs GET Bill (fetch SyncToken) followed by POST sparse update with PrivateNote."""
+def test_live_qbo_client_enforces_payment_hold_and_release():
+    """Verify QBOClient quarantines APAccountRef, defers DueDate to 2099-12-31, and restores on release."""
     recorded_requests: list[tuple[str, str, dict | None]] = []
+    bill_state = {
+        "Id": "4821",
+        "SyncToken": "3",
+        "DueDate": "2026-09-15",
+        "APAccountRef": {"value": "33", "name": "Accounts Payable (A/P)"},
+        "PrivateNote": "Net-30",
+    }
 
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode()) if request.content else None
         recorded_requests.append((request.method, str(request.url), body))
         if request.method == "GET":
-            return httpx.Response(200, json={"Bill": {"Id": "4821", "SyncToken": "3", "PrivateNote": "Net-30"}})
-        return httpx.Response(200, json={"Bill": {"Id": "4821", "SyncToken": "4"}})
+            return httpx.Response(200, json={"Bill": dict(bill_state)})
+        # Apply sparse update to simulated QBO bill state
+        assert body is not None
+        bill_state["SyncToken"] = str(int(bill_state["SyncToken"]) + 1)
+        for k in ("DueDate", "APAccountRef", "PrivateNote"):
+            if k in body:
+                bill_state[k] = body[k]
+        return httpx.Response(200, json={"Bill": dict(bill_state)})
 
     mock_http = httpx.Client(transport=httpx.MockTransport(handler))
     qbo = QBOClient(
         access_token="oauth_live_token",
-        realm_id="9341452100",
+        realm_id=REALM_A,
+        hold_ap_account_id="99",
+        hold_ap_account_name="Compliance Hold Clearing (AP)",
         base_url="https://sandbox-quickbooks.api.intuit.com",
         http_client=mock_http,
     )
@@ -178,17 +214,27 @@ def test_live_qbo_client_executes_sparse_bill_hold():
         defects=["Lump-sum refrigerant billing detected."],
     )
 
-    assert res["qbo_action"] == "HOLD_COMPLIANCE_EXECUTED"
+    assert res["qbo_action"] == "PAYMENT_HOLD_ENFORCED"
     assert res["executed_live"] is True
+    assert res["payment_hold_enforced"] is True
+    assert res["ap_status"] == "QUARANTINED_ON_HOLD"
     assert res["sync_token_before"] == "3"
     assert res["sync_token_after"] == "4"
-    assert len(recorded_requests) == 2
-    assert recorded_requests[0][0] == "GET"
-    assert "/v3/company/9341452100/bill/4821" in recorded_requests[0][1]
-    assert recorded_requests[1][0] == "POST"
-    assert recorded_requests[1][2]["sparse"] is True
-    assert recorded_requests[1][2]["SyncToken"] == "3"
-    assert "[HOLD_COMPLIANCE 40 CFR 84.106(l)(2)]" in recorded_requests[1][2]["PrivateNote"]
+    assert res["deferred_due_date"] == "2099-12-31"
+    assert res["quarantine_ap_account_id"] == "99"
+
+    hold_post_body = recorded_requests[1][2]
+    assert hold_post_body is not None
+    assert hold_post_body["sparse"] is True
+    assert hold_post_body["DueDate"] == "2099-12-31"
+    assert hold_post_body["APAccountRef"]["value"] == "99"
+    assert "RESTORE_META=" in hold_post_body["PrivateNote"]
+
+    # Release hold -> restores original APAccountRef & DueDate
+    rel = qbo.release_bill_hold(bill_id="4821")
+    assert rel["qbo_action"] == "PAYMENT_HOLD_RELEASED"
+    assert rel["restored_due_date"] == "2026-09-15"
+    assert rel["restored_ap_account_ref"]["value"] == "33"
 
 
 def test_live_cloudflare_r2_sigv4_upload_and_download(tmp_path: Path):
@@ -241,17 +287,27 @@ def test_magic_link_expiry_revocation_rotation_and_replay_protection(tmp_path: P
     client = TestClient(app)
     auth = {"X-API-Key": KEY_TENANT_A}
 
+    assert (
+        client.post(
+            "/tenants/webhook-bindings",
+            headers=auth,
+            json={"provider": "QBO_REALM", "external_key": REALM_A, "facility_id": "fac_ca_oakland_04"},
+        ).status_code
+        == 200
+    )
+
     # Bootstrap circuits and open a 14-day repair clock
     csv_bytes = (FIXTURES / "sample_circuits.csv").read_bytes()
     assert client.post("/circuits/upload-csv", files={"file": ("c.csv", csv_bytes, "text/csv")}, headers=auth).status_code == 200
 
     ca_inv = json.loads((FIXTURES / "invoice_ca_carb_rack_a.json").read_text())
-    raw = json.dumps({"facility_id": "fac_ca_oakland_04", "bill_id": "B1", "invoice_event": ca_inv}).encode()
+    raw = json.dumps({"realmId": REALM_A, "bill_id": "B1", "invoice_event": ca_inv}).encode()
     res = client.post(
         "/webhooks/qbo",
         content=raw,
-        headers={"Content-Type": "application/json", "intuit-signature": compute_qbo_signature(raw, QBO_SECRET), "X-Tenant-Id": "tenant_a"},
+        headers={"Content-Type": "application/json", "intuit-signature": compute_qbo_signature(raw, QBO_SECRET)},
     )
+    assert res.status_code == 200
     clk = res.json()["results"][0]["clocks_opened"][0]
     clock_id = clk["clock_id"]
     token_v1 = clk["completion_token"]

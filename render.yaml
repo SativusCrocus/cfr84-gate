@@ -3,7 +3,7 @@ services:
     name: cfr84-gate-scanner
     runtime: docker
     plan: starter
-    healthCheckPath: /health
+    healthCheckPath: /health/ready
     envVars:
       - key: CFR84_REQUIRE_WEBHOOK_SIGNATURES
         value: "true"

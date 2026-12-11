@@ -1,4 +1,4 @@
-"""FastAPI application for cfr84-gate: Hardened AP Refrigerant Compliance Gate & Standalone HAWK Backfill Scanner."""
+"""FastAPI application for cfr84-gate: P0/P1/P2 Production-Hardened AP Compliance Gate, Billing & Backfill Scanner."""
 
 from __future__ import annotations
 
@@ -7,12 +7,17 @@ import csv
 import io
 import json
 import os
-from datetime import date
+import threading
+import time
+import uuid
 from html import escape
+from datetime import date
 from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import and_, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from cfr84_gate.ap_gate import (
@@ -22,13 +27,16 @@ from cfr84_gate.ap_gate import (
     complete_clock_by_token,
     confirm_baseline_by_token,
     ingest_inbound_email,
+    parse_inbound_email_webhook,
     process_extracted_invoice,
     revoke_clock_token,
     rotate_clock_token,
 )
+from cfr84_gate.billing import StripeBillingClient, apply_stripe_webhook_event
 from cfr84_gate.exporter import generate_audit_zip, generate_hawk_xlsx
 from cfr84_gate.extractor import ImmutableVault, TieredVLMExtractor
 from cfr84_gate.math_engine import (
+    STATE_OVERRIDES,
     CircuitBaseline,
     compute_rolling_window_start,
     evaluate_addition,
@@ -36,7 +44,14 @@ from cfr84_gate.math_engine import (
     lookup_refrigerant,
     validate_completeness,
 )
-from cfr84_gate.models import Circuit, ComplianceClock, create_session_factory
+from cfr84_gate.models import (
+    Circuit,
+    ComplianceClock,
+    EventLedger,
+    TenantSubscription,
+    TenantWebhookBinding,
+    create_session_factory,
+)
 from cfr84_gate.scanner_ui import BACKFILL_SCANNER_HTML
 from cfr84_gate.schemas import (
     BackfillScanRequest,
@@ -46,14 +61,53 @@ from cfr84_gate.schemas import (
 from cfr84_gate.security import (
     STATUTORY_VALIDATION_NOTICE,
     APIKeyRegistry,
+    SlidingWindowRateLimiter,
     TenantContext,
     TokenExpiredError,
     TokenReplayError,
     TokenRevokedError,
     extract_bearer_or_api_key,
+    resolve_trusted_webhook_binding,
     verify_inbound_email_webhook_request,
     verify_qbo_signature,
+    verify_stripe_signature,
 )
+
+
+class WebhookBindingRequest(BaseModel):
+    provider: str = Field(..., pattern=r"^(QBO_REALM|INBOUND_EMAIL)$")
+    external_key: str = Field(..., min_length=2)
+    facility_id: str = Field(..., min_length=1)
+
+
+class CheckoutSessionRequest(BaseModel):
+    site_quantity: int = Field(..., ge=1, le=5000)
+    success_url: str = "https://cfr84-gate.app/billing/success"
+    cancel_url: str = "https://cfr84-gate.app/billing/cancel"
+    customer_email: Optional[str] = None
+
+
+class MetricsRegistry:
+    """Thread-safe Prometheus text-format operational metrics."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.counters: dict[str, int] = {
+            "cfr84_http_requests_total": 0,
+            "cfr84_ap_holds_total": 0,
+            "cfr84_scanner_requests_total": 0,
+            "cfr84_scanner_rate_limited_total": 0,
+            "cfr84_scanner_oversized_total": 0,
+        }
+
+    def inc(self, name: str, delta: int = 1) -> None:
+        with self._lock:
+            self.counters[name] = self.counters.get(name, 0) + delta
+
+    def render_prometheus(self) -> str:
+        with self._lock:
+            lines = [f"# TYPE {k} counter\n{k} {v}" for k, v in sorted(self.counters.items())]
+        return "\n".join(lines) + "\n"
 
 
 def create_app(
@@ -62,21 +116,38 @@ def create_app(
     extractor: Optional[TieredVLMExtractor] = None,
     vault: Optional[ImmutableVault] = None,
     qbo_client: Optional[QBOClient] = None,
+    stripe_client: Optional[StripeBillingClient] = None,
     api_key_registry: Optional[APIKeyRegistry] = None,
     webhook_secrets: Optional[dict[str, str]] = None,
     require_webhook_signatures: Optional[bool] = None,
+    scanner_rate_limit_per_min: Optional[int] = None,
+    scanner_max_body_bytes: Optional[int] = None,
 ) -> FastAPI:
     app = FastAPI(
         title="cfr84-gate",
-        version="2.0.0",
-        description="Production-Hardened AP Refrigerant Compliance Gate, Ledger & Free March 1, 2027 EPA HAWK Backfill Scanner",
+        version="2.1.0",
+        description="Production-Hardened AP Refrigerant Compliance Gate, Billing & Free March 1, 2027 EPA HAWK Backfill Scanner",
     )
 
     session_factory: sessionmaker[Session] = create_session_factory(database_url)
     active_vault = vault or ImmutableVault.from_env(vault_dir)
     vlm_extractor = extractor or TieredVLMExtractor(vault=active_vault)
     active_qbo_client = qbo_client or QBOClient.from_env()
+    active_stripe = stripe_client or StripeBillingClient.from_env()
     key_registry = api_key_registry or APIKeyRegistry()
+    metrics = MetricsRegistry()
+
+    rate_limit = (
+        scanner_rate_limit_per_min
+        if scanner_rate_limit_per_min is not None
+        else int(os.getenv("CFR84_SCANNER_RATE_LIMIT_PER_MIN", "30"))
+    )
+    max_body = (
+        scanner_max_body_bytes
+        if scanner_max_body_bytes is not None
+        else int(os.getenv("CFR84_SCANNER_MAX_BODY_BYTES", str(1024 * 1024)))
+    )
+    scanner_limiter = SlidingWindowRateLimiter(max_requests=rate_limit, window_seconds=60)
 
     secrets_map = (
         dict(webhook_secrets)
@@ -86,6 +157,7 @@ def create_app(
             "postmark": os.getenv("POSTMARK_WEBHOOK_SECRET", ""),
             "resend": os.getenv("RESEND_WEBHOOK_SECRET", ""),
             "ses": os.getenv("SES_WEBHOOK_SECRET", ""),
+            "stripe": os.getenv("STRIPE_WEBHOOK_SECRET", ""),
         }
     )
     enforce_sigs = (
@@ -98,7 +170,18 @@ def create_app(
     app.state.vault = active_vault
     app.state.extractor = vlm_extractor
     app.state.qbo_client = active_qbo_client
+    app.state.stripe_client = active_stripe
     app.state.api_key_registry = key_registry
+    app.state.metrics = metrics
+
+    @app.middleware("http")
+    async def observability_middleware(request: Request, call_next):
+        start = time.monotonic()
+        metrics.inc("cfr84_http_requests_total")
+        response = await call_next(request)
+        elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
+        response.headers["X-Process-Time-Ms"] = str(elapsed_ms)
+        return response
 
     def get_session():
         db = session_factory()
@@ -110,27 +193,66 @@ def create_app(
     def require_tenant(raw_key: Optional[str] = Depends(extract_bearer_or_api_key)) -> TenantContext:
         return key_registry.authenticate(raw_key)
 
-    # --- Public / No-Login Endpoints ---
+    # --- Operational Health & Monitoring ---
 
     @app.get("/health")
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
             "service": "cfr84-gate",
-            "version": "2.0.0",
+            "version": "2.1.0",
             "r2_enabled": active_vault.r2_enabled,
             "qbo_live_enabled": active_qbo_client.is_live_configured,
+            "stripe_live_enabled": active_stripe.is_live_configured,
         }
+
+    @app.get("/health/ready")
+    def health_ready(db: Session = Depends(get_session)) -> dict[str, str]:
+        db.execute(text("SELECT 1"))
+        return {"status": "ready", "database": "connected"}
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    def prometheus_metrics() -> PlainTextResponse:
+        return PlainTextResponse(metrics.render_prometheus(), media_type="text/plain; version=0.0.4")
+
+    # --- Standalone Free March 1, 2027 EPA HAWK Backfill Scanner ---
 
     @app.get("/", response_class=HTMLResponse)
     @app.get("/tools/backfill-scanner", response_class=HTMLResponse)
     def standalone_backfill_scanner_page() -> HTMLResponse:
-        """Standalone Free March 1, 2027 EPA HAWK Backfill Scanner one-page web app."""
         return HTMLResponse(content=BACKFILL_SCANNER_HTML)
 
     @app.post("/tools/backfill-scanner")
-    def backfill_scanner(req: BackfillScanRequest) -> dict[str, Any]:
-        """Free, no-login 12-month HVAC backfill scanner comparing Annualizing vs Rolling Average & flagging 125% HAWK."""
+    async def backfill_scanner(request: Request) -> dict[str, Any]:
+        """Rate-limited, size-capped, zero-login 12-month HVAC backfill risk scanner."""
+        metrics.inc("cfr84_scanner_requests_total")
+        client_ip = request.client.host if request.client else "unknown"
+        allowed, retry_after = scanner_limiter.check(client_ip)
+        if not allowed:
+            metrics.inc("cfr84_scanner_rate_limited_total")
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded for free backfill scanner. Please retry shortly.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+        raw_body = bytearray()
+        async for chunk in request.stream():
+            if len(raw_body) + len(chunk) > max_body:
+                metrics.inc("cfr84_scanner_oversized_total")
+                raise HTTPException(status_code=413, detail=f"Payload exceeds maximum allowed size of {max_body} bytes.")
+            raw_body.extend(chunk)
+
+        try:
+            req = BackfillScanRequest.model_validate_json(raw_body)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid scanner payload.") from exc
+        if len(req.circuits) > 200 or len(req.invoices) > 500:
+            raise HTTPException(
+                status_code=413,
+                detail="Free scanner supports up to 200 circuits and 500 invoices per request.",
+            )
+
         circuit_map: dict[str, CircuitBaseline] = {}
         for c in req.circuits:
             ref = lookup_refrigerant(c.refrigerant)
@@ -156,10 +278,7 @@ def create_app(
         event_evaluations: list[dict[str, Any]] = []
         chronic_circuits: set[str] = set()
 
-        sorted_invoices = sorted(
-            req.invoices,
-            key=lambda inv: inv.service_date or date.min,
-        )
+        sorted_invoices = sorted(req.invoices, key=lambda inv: inv.service_date or date.min)
 
         for inv in sorted_invoices:
             defects = validate_completeness(inv.model_dump(mode="json"))
@@ -256,7 +375,66 @@ def create_app(
             "validation_notice": STATUTORY_VALIDATION_NOTICE,
         }
 
-    # --- Authenticated, Tenant-Isolated API Endpoints ---
+    # --- Authenticated, Tenant-Isolated Admin & Compliance Endpoints ---
+
+    @app.post("/tenants/webhook-bindings")
+    def register_webhook_binding(
+        req: WebhookBindingRequest,
+        tenant: TenantContext = Depends(require_tenant),
+        db: Session = Depends(get_session),
+    ) -> dict[str, Any]:
+        """Register a trusted server-side mapping from QBO realmId or intake email to tenant_id + facility_id."""
+        tenant.assert_facility_access(req.facility_id)
+        normalized = req.external_key.strip().lower() if req.provider == "INBOUND_EMAIL" else req.external_key.strip()
+        existing = (
+            db.execute(
+                select(TenantWebhookBinding).where(
+                    and_(
+                        TenantWebhookBinding.provider == req.provider,
+                        TenantWebhookBinding.external_key == normalized,
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if existing:
+            if existing.tenant_id != tenant.tenant_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="This external webhook key is already bound to another tenant.",
+                )
+            tenant.assert_facility_access(existing.facility_id)
+            existing.facility_id = req.facility_id
+            existing.active = True
+            db.commit()
+            return {
+                "status": "UPDATED",
+                "binding_id": existing.binding_id,
+                "provider": existing.provider,
+                "external_key": existing.external_key,
+                "tenant_id": existing.tenant_id,
+                "facility_id": existing.facility_id,
+            }
+
+        binding = TenantWebhookBinding(
+            binding_id=f"bnd_{uuid.uuid4().hex[:16]}",
+            provider=req.provider,
+            external_key=normalized,
+            tenant_id=tenant.tenant_id,
+            facility_id=req.facility_id,
+            active=True,
+        )
+        db.add(binding)
+        db.commit()
+        return {
+            "status": "CREATED",
+            "binding_id": binding.binding_id,
+            "provider": binding.provider,
+            "external_key": binding.external_key,
+            "tenant_id": binding.tenant_id,
+            "facility_id": binding.facility_id,
+        }
 
     @app.post("/circuits/upload-csv")
     async def upload_circuits_csv(
@@ -264,7 +442,6 @@ def create_app(
         tenant: TenantContext = Depends(require_tenant),
         db: Session = Depends(get_session),
     ) -> dict[str, Any]:
-        """Bulk bootstrap circuits baseline register from CSV (scoped strictly to authenticated tenant)."""
         content = (await file.read()).decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(content))
         created = 0
@@ -314,7 +491,7 @@ def create_app(
                     )
                 tenant.assert_facility_access(existing.facility_id)
                 if existing.facility_id != facility_id:
-                    raise HTTPException(status_code=409, detail="Circuit facility mismatch.")
+                    raise HTTPException(status_code=409, detail="Circuit facility cannot be changed by CSV upload.")
                 existing.full_charge_lbs = full_charge_lbs
                 existing.full_charge_method = row["full_charge_method"].strip().upper()
                 existing.refrigerant = ref["ashrae_code"]
@@ -365,7 +542,6 @@ def create_app(
         tenant: TenantContext = Depends(require_tenant),
         db: Session = Depends(get_session),
     ) -> dict[str, Any]:
-        """Revoke an active compliance clock magic link immediately."""
         try:
             clock = db.get(ComplianceClock, clock_id)
             if clock is None or clock.tenant_id != tenant.tenant_id:
@@ -381,7 +557,6 @@ def create_app(
         tenant: TenantContext = Depends(require_tenant),
         db: Session = Depends(get_session),
     ) -> dict[str, Any]:
-        """Rotate a compliance clock magic-link token, invalidating the prior link."""
         try:
             clock = db.get(ComplianceClock, clock_id)
             if clock is None or clock.tenant_id != tenant.tenant_id:
@@ -392,6 +567,56 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except TokenReplayError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/facilities/{facility_id}/verify-r2-retention")
+    def verify_facility_r2_retention(
+        facility_id: str,
+        tenant: TenantContext = Depends(require_tenant),
+        db: Session = Depends(get_session),
+    ) -> dict[str, Any]:
+        """Live R2 HEAD verification for every archived evidence object belonging to this tenant's facility."""
+        tenant.assert_facility_access(facility_id)
+        circuits = (
+            db.execute(
+                select(Circuit).where(
+                    and_(Circuit.tenant_id == tenant.tenant_id, Circuit.facility_id == facility_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        min_years = 3
+        for ckt in circuits:
+            rule = STATE_OVERRIDES.get(ckt.state_code.upper())
+            if rule and rule["retention_yrs"] > min_years:
+                min_years = rule["retention_yrs"]
+
+        events = (
+            db.execute(
+                select(EventLedger).where(
+                    and_(EventLedger.tenant_id == tenant.tenant_id, EventLedger.facility_id == facility_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        checks = [
+            active_vault.verify_retention(
+                r2_key=evt.r2_key,
+                expected_sha256=evt.source_sha256,
+                min_retention_years=min_years,
+            )
+            for evt in events
+        ]
+        all_verified = all(c["verified"] for c in checks) if checks else True
+        return {
+            "tenant_id": tenant.tenant_id,
+            "facility_id": facility_id,
+            "required_retention_years": min_years,
+            "objects_checked": len(checks),
+            "all_verified": all_verified,
+            "results": checks,
+        }
 
     @app.get("/facilities/{facility_id}/export-audit-zip")
     def export_audit_zip_endpoint(
@@ -433,14 +658,64 @@ def create_app(
             },
         )
 
-    # --- Signature-Verified Webhooks ---
+    # --- $49/site/month Subscription Billing ---
+
+    @app.post("/billing/checkout-session")
+    def create_billing_checkout(
+        req: CheckoutSessionRequest,
+        tenant: TenantContext = Depends(require_tenant),
+    ) -> dict[str, Any]:
+        return active_stripe.create_checkout_session(
+            tenant_id=tenant.tenant_id,
+            site_quantity=req.site_quantity,
+            success_url=req.success_url,
+            cancel_url=req.cancel_url,
+            customer_email=req.customer_email,
+        )
+
+    @app.get("/billing/status")
+    def get_billing_status(
+        tenant: TenantContext = Depends(require_tenant),
+        db: Session = Depends(get_session),
+    ) -> dict[str, Any]:
+        sub = db.get(TenantSubscription, tenant.tenant_id)
+        if not sub:
+            return {
+                "tenant_id": tenant.tenant_id,
+                "status": "NONE",
+                "plan_code": "ap_gate_49_site_mo",
+                "site_quantity": 0,
+                "monthly_total_usd": 0.0,
+            }
+        return {
+            "tenant_id": sub.tenant_id,
+            "status": sub.status,
+            "plan_code": sub.plan_code,
+            "site_quantity": sub.site_quantity,
+            "monthly_total_usd": (sub.site_quantity * sub.unit_price_cents) / 100.0,
+            "current_period_end": sub.current_period_end.isoformat() if sub.current_period_end else None,
+        }
+
+    @app.post("/webhooks/stripe")
+    async def stripe_webhook(
+        request: Request,
+        db: Session = Depends(get_session),
+    ) -> dict[str, Any]:
+        raw_body = await request.body()
+        stripe_secret = secrets_map.get("stripe", "")
+        if stripe_secret or enforce_sigs:
+            if not verify_stripe_signature(raw_body, request.headers.get("stripe-signature"), stripe_secret):
+                raise HTTPException(status_code=401, detail="Invalid or missing Stripe-Signature header.")
+        event = json.loads(raw_body.decode("utf-8"))
+        return apply_stripe_webhook_event(db, event)
+
+    # --- Signature-Verified, Server-Side-Bound Webhooks (Zero Caller-Supplied Tenant Spoofing) ---
 
     @app.post("/webhooks/inbound-email")
     async def inbound_email_webhook(
         request: Request,
         db: Session = Depends(get_session),
     ) -> dict[str, Any]:
-        """Ingest cryptographically verified Postmark, Resend (Svix), or Amazon SES inbound HVAC invoice emails."""
         raw_body = await request.body()
         verified_provider = verify_inbound_email_webhook_request(
             request=request,
@@ -449,9 +724,18 @@ def create_app(
             require_signatures=enforce_sigs,
         )
         payload = json.loads(raw_body.decode("utf-8"))
-        tenant_id = str(payload.get("tenant_id") or request.headers.get("x-tenant-id") or "default")
+        parsed = parse_inbound_email_webhook(payload)
+        binding = resolve_trusted_webhook_binding(
+            session=db,
+            provider="INBOUND_EMAIL",
+            external_key=parsed.recipient_email,
+        )
         result = ingest_inbound_email(
-            session=db, payload=payload, extractor=vlm_extractor, tenant_id=tenant_id
+            session=db,
+            payload=payload,
+            extractor=vlm_extractor,
+            tenant_id=binding.tenant_id,
+            facility_id_override=binding.facility_id,
         )
         result["signature_verified_by"] = verified_provider
         return result
@@ -461,7 +745,6 @@ def create_app(
         request: Request,
         db: Session = Depends(get_session),
     ) -> dict[str, Any]:
-        """Verify Intuit HMAC-SHA256 signature, evaluate HVAC bill, and execute live QBO Bill sparse hold."""
         raw_body = await request.body()
         qbo_secret = secrets_map.get("qbo", "")
         if qbo_secret or enforce_sigs:
@@ -473,9 +756,16 @@ def create_app(
                 )
 
         payload = json.loads(raw_body.decode("utf-8"))
-        tenant_id = str(payload.get("tenant_id") or request.headers.get("x-tenant-id") or "default")
-        facility_id = payload.get("facility_id") or payload.get("realmId") or "qbo_default"
-        realm_id = payload.get("realmId") or payload.get("realm_id")
+        realm_id = str(payload.get("realmId") or payload.get("realm_id") or "").strip()
+        if not realm_id:
+            raise HTTPException(status_code=400, detail="QBO webhook payload must include 'realmId'.")
+
+        # Trusted server-side realmId -> tenant_id + facility_id lookup (ignores caller headers/tenant_id)
+        binding = resolve_trusted_webhook_binding(
+            session=db,
+            provider="QBO_REALM",
+            external_key=realm_id,
+        )
         bill_id = str(payload.get("bill_id") or payload.get("id") or "qbo_bill_unknown")
         has_prior_pre2026 = bool(payload.get("has_prior_pre2026_records", False))
 
@@ -496,30 +786,32 @@ def create_app(
         invoice, r2_key = vlm_extractor.extract_document(
             content=content,
             filename=filename,
-            facility_id=facility_id,
+            facility_id=binding.facility_id,
             mime_type=mime_type,
-            tenant_id=tenant_id,
+            tenant_id=binding.tenant_id,
         )
-        return process_extracted_invoice(
+        res = process_extracted_invoice(
             session=db,
-            facility_id=facility_id,
+            facility_id=binding.facility_id,
             invoice=invoice,
             r2_key=r2_key,
-            tenant_id=tenant_id,
+            tenant_id=binding.tenant_id,
             has_prior_pre2026_records=has_prior_pre2026,
             qbo_bill_id=bill_id,
             qbo_realm_id=realm_id,
             qbo_client=active_qbo_client,
         )
+        if res.get("status") == "HOLD_COMPLIANCE":
+            metrics.inc("cfr84_ap_holds_total")
+        return res
 
-    # --- Hardened Single-Use Zero-Login Magic Links ---
+    # --- Hardened Atomic Single-Use Magic Links ---
 
     @app.get("/clocks/{token}/complete", response_class=HTMLResponse)
     def get_clock_completion_form(
         token: str,
         db: Session = Depends(get_session),
     ) -> HTMLResponse:
-        """Zero-login tokenized micro-form with expiry, revocation, and replay validation."""
         try:
             clock = _get_clock_by_raw_token(db, token)
         except LookupError as exc:
@@ -559,7 +851,6 @@ def create_app(
         request: Request,
         db: Session = Depends(get_session),
     ) -> dict[str, Any]:
-        """Close an open compliance clock via single-use, non-expired, non-revoked magic link."""
         content_type = request.headers.get("content-type", "")
         ticket_bytes: Optional[bytes] = None
         ticket_filename = "zero_dollar_verification_ticket.pdf"

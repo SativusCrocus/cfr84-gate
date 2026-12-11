@@ -19,6 +19,8 @@ FIXTURES = Path(__file__).parent.parent / "fixtures"
 TEST_API_KEY = "sk_test_tenant_a_001"
 TEST_QBO_SECRET = "qbo_test_verifier_secret"
 TEST_POSTMARK_SECRET = "pm_test_webhook_secret"
+TEST_REALM_ID = "934145210001"
+TEST_INTAKE_EMAIL = "site-fac_ca_oakland_04@ingest.cfr84.local"
 
 
 def _build_test_client(tmp_path: Path, extractor: TieredVLMExtractor | None = None) -> TestClient:
@@ -52,11 +54,31 @@ def _build_test_client(tmp_path: Path, extractor: TieredVLMExtractor | None = No
         },
         require_webhook_signatures=True,
     )
-    return TestClient(app)
+    client = TestClient(app)
+    auth = {"X-API-Key": TEST_API_KEY}
+    # Register trusted server-side webhook bindings (P0)
+    assert (
+        client.post(
+            "/tenants/webhook-bindings",
+            headers=auth,
+            json={"provider": "QBO_REALM", "external_key": TEST_REALM_ID, "facility_id": "fac_ca_oakland_04"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/tenants/webhook-bindings",
+            headers=auth,
+            json={"provider": "INBOUND_EMAIL", "external_key": TEST_INTAKE_EMAIL, "facility_id": "fac_ca_oakland_04"},
+        ).status_code
+        == 200
+    )
+    return client
 
 
 def _post_qbo_signed(client: TestClient, body_dict: dict) -> object:
-    raw = json.dumps(body_dict).encode("utf-8")
+    payload = {"realmId": TEST_REALM_ID, **body_dict}
+    raw = json.dumps(payload).encode("utf-8")
     sig = compute_qbo_signature(raw, TEST_QBO_SECRET)
     return client.post(
         "/webhooks/qbo",
@@ -64,7 +86,6 @@ def _post_qbo_signed(client: TestClient, body_dict: dict) -> object:
         headers={
             "Content-Type": "application/json",
             "intuit-signature": sig,
-            "X-Tenant-Id": "tenant_a",
         },
     )
 
@@ -147,7 +168,7 @@ def test_full_ap_gate_lifecycle_exports_and_magic_link(tmp_path: Path):
     lump_sum = json.loads((FIXTURES / "invoice_lump_sum_trap.json").read_text())
     resp_hold = _post_qbo_signed(
         client,
-        {"facility_id": "fac_ca_oakland_04", "bill_id": "QBO-4821", "invoice_event": lump_sum},
+        {"bill_id": "QBO-4821", "invoice_event": lump_sum},
     )
     assert resp_hold.status_code == 200
     hold_data = resp_hold.json()
@@ -161,11 +182,10 @@ def test_full_ap_gate_lifecycle_exports_and_magic_link(tmp_path: Path):
         "/webhooks/inbound-email",
         headers={
             "X-Postmark-Webhook-Secret": TEST_POSTMARK_SECRET,
-            "X-Tenant-Id": "tenant_a",
         },
         json={
             "From": "billing@pcr-hvac.example",
-            "To": "site-fac_ca_oakland_04@ingest.cfr84.local",
+            "To": TEST_INTAKE_EMAIL,
             "Subject": "HVAC Refrigerant Service Invoice INV-CA-8814",
             "TextBody": "R-404A recharge on Rack A MedTemp",
             "Attachments": [
@@ -217,7 +237,7 @@ def test_full_ap_gate_lifecycle_exports_and_magic_link(tmp_path: Path):
     unknown_inv["line_events"][0]["serial_number"] = "SN-NEW-900"
     resp_unknown = _post_qbo_signed(
         client,
-        {"facility_id": "fac_ca_oakland_04", "bill_id": "QBO-999", "invoice_event": unknown_inv},
+        {"bill_id": "QBO-999", "invoice_event": unknown_inv},
     )
     assert resp_unknown.status_code == 200
     assert resp_unknown.json()["status"] == "NEEDS_BASELINE_CONFIRMATION"
@@ -245,7 +265,7 @@ def test_full_ap_gate_lifecycle_exports_and_magic_link(tmp_path: Path):
     chronic_inv["line_events"][0]["lbs_added"] = 65.0
     resp_chronic = _post_qbo_signed(
         client,
-        {"facility_id": "fac_ca_oakland_04", "bill_id": "QBO-905", "invoice_event": chronic_inv},
+        {"bill_id": "QBO-905", "invoice_event": chronic_inv},
     )
     assert resp_chronic.status_code == 200
     assert resp_chronic.json()["results"][0]["calculation"]["chronic_125_flag"] is True

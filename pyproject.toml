@@ -4,27 +4,30 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cfr84-gate"
-version = "2.0.0"
-description = "Headless Accounts Payable (AP) Refrigerant Compliance Gate & Ledger for 40 CFR Part 84 Subpart C + CA CARB RMP / NY Part 494 / WA WAC 173-443"
+version = "2.1.0"
+description = "Production-Hardened AP Refrigerant Compliance Gate, Ledger & Free March 1, 2027 EPA HAWK Backfill Scanner"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-    "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.30.0",
-    "sqlalchemy>=2.0.30",
-    "psycopg[binary]>=3.2.0",
-    "pydantic>=2.0.0",
-    "google-genai>=1.0.0",
-    "anthropic>=0.40.0",
-    "openpyxl>=3.1.2",
-    "httpx>=0.27.0",
-    "python-multipart>=0.0.9",
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.30.0,<1.0.0",
+    "sqlalchemy>=2.0.30,<3.0.0",
+    "alembic>=1.13.0,<2.0.0",
+    "psycopg[binary]>=3.2.0,<4.0.0",
+    "pydantic>=2.0.0,<3.0.0",
+    "google-genai>=1.0.0,<2.0.0",
+    "anthropic>=0.40.0,<1.0.0",
+    "openpyxl>=3.1.2,<4.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "python-multipart>=0.0.9,<1.0.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0.0",
+    "pytest>=8.0.0,<10.0.0",
+    "pip-audit>=2.7.0",
+    "ruff>=0.6.0",
 ]
 
 [tool.setuptools.packages.find]

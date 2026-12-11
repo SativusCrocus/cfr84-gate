@@ -1,15 +1,12 @@
-"""Tiered Vision-Language PDF extractor with SHA-256 immutable Cloudflare R2 (SigV4) & local archival.
+"""Tiered Vision-Language PDF extractor with SHA-256 immutable Cloudflare R2 (SigV4) archival & live retention verification.
 
 Pipeline:
   1. Compute SHA-256 before any AI parsing & write immutably to Cloudflare R2 (via S3 SigV4 HTTP PUT
-     with optional Object Lock retention headers) or local disk vault fallback.
-  2. Lightweight HVAC/R pre-filter to ignore non-HVAC AP bills (utilities, janitorial, etc.).
-  3. Fast-path JSON ingestion (for structured test/webhook fixtures) OR Tier 1 Gemini 2.5 Flash
-     structured JSON output (`google-genai`).
-  4. Automatic Tier 2 Claude Sonnet 4.6 escalation (`anthropic`) whenever:
-       - extraction_confidence < 0.92, OR
-       - is_lump_sum_refrigerant_suspected == True, OR
-       - line-item math mismatch detected.
+     with Object Lock retention headers) or local disk vault fallback.
+  2. Live R2 retention verification (`HEAD` with SigV4) checking SHA-256 metadata, Object Lock mode,
+     and `x-amz-object-lock-retain-until-date` >= required statutory retention window.
+  3. Lightweight HVAC/R pre-filter to ignore non-HVAC AP bills (utilities, janitorial, etc.).
+  4. Fast-path JSON ingestion OR Tier 1 Gemini 2.5 Flash -> automatic Tier 2 Claude Sonnet 4.6 escalation.
 """
 
 from __future__ import annotations
@@ -79,7 +76,6 @@ def is_hvac_document(subject: str = "", vendor_name: str = "", text_preview: str
 
 
 def has_line_item_math_mismatch(event: ExtractedInvoiceEvent) -> bool:
-    """Detect line-item arithmetic inconsistencies (lbs_added * unit_price != line_total)."""
     for line in event.line_events:
         if (
             line.lbs_added is not None
@@ -162,7 +158,7 @@ def sign_s3_v4_headers(
 
 @dataclass
 class ImmutableVault:
-    """SHA-256 content-addressed immutable archive with live Cloudflare R2 SigV4 upload & local fallback."""
+    """SHA-256 content-addressed immutable archive with live Cloudflare R2 SigV4 upload & retention verification."""
 
     vault_dir: Path
     r2_bucket: Optional[str] = None
@@ -258,6 +254,75 @@ class ImmutableVault:
             if close_after:
                 client.close()
 
+    def verify_retention(
+        self,
+        r2_key: str,
+        expected_sha256: str,
+        min_retention_years: int = 3,
+    ) -> dict[str, Any]:
+        """Live Cloudflare R2 HEAD verification of SHA-256 digest, Object Lock mode, and retain-until date."""
+        if any(part in ("", ".", "..") or "\\" in part for part in r2_key.split("/")):
+            raise ValueError("Invalid archive key.")
+        if not self.r2_enabled:
+            target = (self.vault_dir / r2_key).resolve()
+            if not target.is_relative_to(self.vault_dir.resolve()):
+                raise ValueError("Invalid archive path.")
+            if not target.exists():
+                return {"verified": False, "backend": "local_vault", "r2_key": r2_key, "reason": "OBJECT_MISSING"}
+            actual_sha = compute_sha256(target.read_bytes())
+            return {
+                "verified": False,
+                "backend": "local_vault",
+                "r2_key": r2_key,
+                "sha256_match": actual_sha == expected_sha256,
+                "object_lock_enforced": False,
+                "reason": "LOCAL_VAULT_NO_WORM_LOCK" if actual_sha == expected_sha256 else "SHA256_MISMATCH",
+            }
+
+        assert self.r2_access_key_id and self.r2_secret_access_key
+        url = self._object_url(r2_key)
+        headers = sign_s3_v4_headers(
+            method="HEAD",
+            url=url,
+            access_key=self.r2_access_key_id,
+            secret_key=self.r2_secret_access_key,
+            payload_sha256=compute_sha256(b""),
+        )
+        client = self.http_client or httpx.Client(timeout=20.0)
+        close_after = self.http_client is None
+        try:
+            resp = client.head(url, headers=headers)
+            if resp.status_code == 404:
+                return {"verified": False, "backend": "cloudflare_r2", "r2_key": r2_key, "reason": "OBJECT_MISSING"}
+            resp.raise_for_status()
+
+            meta_sha = resp.headers.get("x-amz-meta-sha256", "")
+            lock_mode = resp.headers.get("x-amz-object-lock-mode", "").upper()
+            retain_until_str = resp.headers.get("x-amz-object-lock-retain-until-date", "")
+
+            sha_match = meta_sha == expected_sha256
+            lock_mode_ok = lock_mode in ("COMPLIANCE", "GOVERNANCE")
+            retain_ok = False
+            if retain_until_str:
+                retain_dt = datetime.fromisoformat(retain_until_str.replace("Z", "+00:00"))
+                min_target = datetime.now(timezone.utc) + timedelta(days=365 * min_retention_years - 2)
+                retain_ok = retain_dt >= min_target
+
+            verified = sha_match and lock_mode_ok and retain_ok
+            return {
+                "verified": verified,
+                "backend": "cloudflare_r2",
+                "r2_key": r2_key,
+                "sha256_match": sha_match,
+                "object_lock_mode": lock_mode or None,
+                "retain_until": retain_until_str or None,
+                "min_retention_years": min_retention_years,
+                "object_lock_enforced": lock_mode_ok and retain_ok,
+            }
+        finally:
+            if close_after:
+                client.close()
+
     def archive(
         self,
         content: bytes,
@@ -329,7 +394,6 @@ class TieredVLMExtractor:
         retention_years: int = 5,
         tenant_id: str = "default",
     ) -> tuple[ExtractedInvoiceEvent, str]:
-        """Archive bytes immutably, run Tier 1 extraction, and escalate to Tier 2 when needed."""
         sha, r2_key = self.vault.archive(
             content=content,
             facility_id=facility_id,
@@ -338,20 +402,17 @@ class TieredVLMExtractor:
             tenant_id=tenant_id,
         )
 
-        # Deterministic JSON fast-path for structured webhook payloads / test fixtures
         if mime_type == "application/json" or filename.lower().endswith(".json"):
             raw = json.loads(content.decode("utf-8"))
             raw["source_sha256"] = sha
             raw.setdefault("extraction_tier", "FAST_PATH")
             return ExtractedInvoiceEvent.model_validate(raw), r2_key
 
-        # Tier 1: Gemini 2.5 Flash structured JSON output
         t1_raw = self._tier1_caller(content, mime_type, sha)
         t1_raw["source_sha256"] = sha
         t1_raw["extraction_tier"] = "TIER1_GEMINI_2_5_FLASH"
         t1_event = ExtractedInvoiceEvent.model_validate(t1_raw)
 
-        # Escalation check: confidence < 0.92 OR lump-sum suspected OR line-item math mismatch
         needs_escalation = (
             t1_event.extraction_confidence < self.CONFIDENCE_THRESHOLD
             or t1_event.is_lump_sum_refrigerant_suspected
@@ -360,7 +421,6 @@ class TieredVLMExtractor:
         if not needs_escalation:
             return t1_event, r2_key
 
-        # Tier 2: Claude Sonnet 4.6 verification & extraction
         t2_raw = self._tier2_caller(content, mime_type, sha)
         t2_raw["source_sha256"] = sha
         t2_raw["extraction_tier"] = "TIER2_CLAUDE_SONNET_4_6"

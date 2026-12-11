@@ -1,14 +1,15 @@
-"""Headless Accounts Payable (AP) Compliance Gate: live QBO bill-hold client, hardened magic links & tenant isolation."""
+"""Headless Accounts Payable (AP) Compliance Gate: real QBO AP payment-hold enforcement, OAuth refresh & atomic magic links."""
 
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import secrets
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from typing import Any, Optional
 
 import httpx
@@ -25,7 +26,7 @@ from cfr84_gate.math_engine import (
     lookup_refrigerant,
     validate_completeness,
 )
-from cfr84_gate.models import Circuit, ComplianceClock, EventLedger, utcnow
+from cfr84_gate.models import Circuit, ComplianceClock, EventLedger, TenantOAuthToken, utcnow
 from cfr84_gate.schemas import (
     BaselineConfirmationRequest,
     ClockCompletionRequest,
@@ -41,8 +42,9 @@ from cfr84_gate.security import (
 )
 
 BASE_PUBLIC_URL = os.getenv("CFR84_BASE_URL", "https://gate.cfr84.local")
-DEFAULT_CLOCK_TOKEN_TTL_HOURS = int(os.getenv("CFR84_CLOCK_TOKEN_TTL_HOURS", "336"))  # 14 days
-DEFAULT_BASELINE_TOKEN_TTL_HOURS = int(os.getenv("CFR84_BASELINE_TOKEN_TTL_HOURS", "72"))  # 72 hours
+DEFAULT_CLOCK_TOKEN_TTL_HOURS = int(os.getenv("CFR84_CLOCK_TOKEN_TTL_HOURS", "336"))
+DEFAULT_BASELINE_TOKEN_TTL_HOURS = int(os.getenv("CFR84_BASELINE_TOKEN_TTL_HOURS", "72"))
+QBO_HOLD_SENTINEL_DUE_DATE = os.getenv("QBO_HOLD_SENTINEL_DUE_DATE", "2099-12-31")
 
 
 def _new_id(prefix: str) -> str:
@@ -55,11 +57,24 @@ def _new_token() -> str:
 
 @dataclass
 class QBOClient:
-    """Live QuickBooks Online REST v3 client executing Bill sparse updates for HOLD_COMPLIANCE."""
+    """Live QuickBooks Online REST v3 client enforcing real AP payment holds & OAuth2 token refresh.
+
+    Payment-hold enforcement (not merely a PrivateNote):
+      1. Routes Bill `APAccountRef` to a dedicated `Compliance Hold Clearing` AP liability sub-account
+         (`hold_ap_account_id`), physically excluding the bill from standard AP check/ACH batch runs.
+      2. Defers `DueDate` to `2099-12-31` so it never enters "Due Soon / Ready to Pay" AP aging queues.
+      3. Preserves original `APAccountRef` and `DueDate` in structured metadata inside `PrivateNote`
+         so `release_bill_hold()` restores the bill atomically once a compliant invoice is received.
+    """
 
     access_token: Optional[str] = None
     realm_id: Optional[str] = None
+    hold_ap_account_id: Optional[str] = None
+    hold_ap_account_name: str = "Compliance Hold Clearing (AP)"
+    client_id: Optional[str] = None
+    client_secret: Optional[str] = None
     base_url: str = "https://quickbooks.api.intuit.com"
+    oauth_token_url: str = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
     minor_version: str = "73"
     http_client: Optional[httpx.Client] = None
 
@@ -68,6 +83,10 @@ class QBOClient:
         return cls(
             access_token=os.getenv("QBO_ACCESS_TOKEN"),
             realm_id=os.getenv("QBO_REALM_ID"),
+            hold_ap_account_id=os.getenv("QBO_HOLD_AP_ACCOUNT_ID"),
+            hold_ap_account_name=os.getenv("QBO_HOLD_AP_ACCOUNT_NAME", "Compliance Hold Clearing (AP)"),
+            client_id=os.getenv("QBO_CLIENT_ID"),
+            client_secret=os.getenv("QBO_CLIENT_SECRET"),
             base_url=os.getenv("QBO_BASE_URL", "https://quickbooks.api.intuit.com"),
             http_client=http_client,
         )
@@ -76,31 +95,97 @@ class QBOClient:
     def is_live_configured(self) -> bool:
         return bool(self.access_token and self.realm_id)
 
+    def ensure_fresh_access_token(
+        self,
+        session: Optional[Session],
+        tenant_id: str,
+        realm_id: str,
+    ) -> Optional[str]:
+        """Return valid OAuth2 access_token, refreshing via Intuit OAuth2 endpoint if expiring within 5 minutes."""
+        if session is not None:
+            tok = (
+                session.execute(
+                    select(TenantOAuthToken).where(
+                        and_(
+                            TenantOAuthToken.tenant_id == tenant_id,
+                            TenantOAuthToken.provider == "QBO",
+                            TenantOAuthToken.realm_id == realm_id,
+                        )
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            if tok:
+                exp = tok.expires_at
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=utcnow().tzinfo)
+                if exp > utcnow() + timedelta(minutes=5):
+                    return tok.access_token
+                # Refresh expired/expiring token via Intuit OAuth2
+                if self.client_id and self.client_secret:
+                    client = self.http_client or httpx.Client(timeout=15.0)
+                    close_after = self.http_client is None
+                    try:
+                        resp = client.post(
+                            self.oauth_token_url,
+                            auth=(self.client_id, self.client_secret),
+                            data={
+                                "grant_type": "refresh_token",
+                                "refresh_token": tok.refresh_token,
+                            },
+                            headers={"Accept": "application/json"},
+                        )
+                        resp.raise_for_status()
+                        data = resp.json()
+                        tok.access_token = data["access_token"]
+                        if data.get("refresh_token"):
+                            tok.refresh_token = data["refresh_token"]
+                        tok.expires_at = utcnow() + timedelta(seconds=int(data.get("expires_in", 3600)))
+                        tok.updated_at = utcnow()
+                        session.commit()
+                        return tok.access_token
+                    finally:
+                        if close_after:
+                            client.close()
+                return tok.access_token
+        return self.access_token if realm_id == self.realm_id and tenant_id == "default" else None
+
     def hold_bill(
         self,
         bill_id: str,
         invoice_number: str,
         defects: list[str],
         realm_id: Optional[str] = None,
+        session: Optional[Session] = None,
+        tenant_id: str = "default",
     ) -> dict[str, Any]:
-        """Execute a live QBO Bill sparse update (GET SyncToken -> POST PrivateNote hold) or return dry-run payload."""
+        """Enforce real AP payment hold in QuickBooks Online (APAccountRef quarantine + DueDate deferral + PrivateNote)."""
         effective_realm = realm_id or self.realm_id
+        token = (
+            self.ensure_fresh_access_token(session, tenant_id, effective_realm)
+            if effective_realm
+            else self.access_token
+        )
         hold_note = (
             f"[HOLD_COMPLIANCE 40 CFR 84.106(l)(2)] Invoice #{invoice_number}: "
             + "; ".join(defects)
         )
 
-        if not self.access_token or not effective_realm:
+        if not token or not effective_realm:
             return {
                 "qbo_action": "HOLD_COMPLIANCE_DRY_RUN",
                 "executed_live": False,
+                "payment_hold_enforced": False,
                 "bill_id": bill_id,
+                "target_ap_account_id": self.hold_ap_account_id,
+                "deferred_due_date": QBO_HOLD_SENTINEL_DUE_DATE,
                 "private_note": hold_note,
                 "ap_status": "ON_HOLD",
             }
 
         headers = {
-            "Authorization": f"Bearer {self.access_token}",
+            "Authorization": f"Bearer {token}",
             "Accept": "application/json",
             "Content-Type": "application/json",
         }
@@ -115,27 +200,113 @@ class QBOClient:
             get_resp.raise_for_status()
             bill_obj = get_resp.json().get("Bill", {})
             sync_token = str(bill_obj.get("SyncToken", "0"))
+            orig_due_date = bill_obj.get("DueDate")
+            orig_ap_ref = bill_obj.get("APAccountRef")
             existing_note = (bill_obj.get("PrivateNote") or "").strip()
-            combined_note = f"{hold_note}\n{existing_note}".strip() if existing_note else hold_note
 
-            sparse_payload = {
+            restore_meta = json.dumps(
+                {"orig_due_date": orig_due_date, "orig_ap_account_ref": orig_ap_ref}
+            )
+            combined_note = f"{hold_note} | RESTORE_META={restore_meta}"
+            if existing_note:
+                combined_note = f"{combined_note}\n{existing_note}"
+
+            sparse_payload: dict[str, Any] = {
                 "Id": str(bill_id),
                 "SyncToken": sync_token,
                 "sparse": True,
+                "DueDate": QBO_HOLD_SENTINEL_DUE_DATE,
                 "PrivateNote": combined_note[:4000],
             }
+            if self.hold_ap_account_id:
+                sparse_payload["APAccountRef"] = {
+                    "value": self.hold_ap_account_id,
+                    "name": self.hold_ap_account_name,
+                }
+
             post_resp = client.post(post_url, headers=headers, json=sparse_payload)
             post_resp.raise_for_status()
             updated_bill = post_resp.json().get("Bill", {})
             return {
-                "qbo_action": "HOLD_COMPLIANCE_EXECUTED",
+                "qbo_action": "PAYMENT_HOLD_ENFORCED",
                 "executed_live": True,
+                "payment_hold_enforced": True,
                 "realm_id": effective_realm,
                 "bill_id": str(bill_id),
                 "sync_token_before": sync_token,
                 "sync_token_after": str(updated_bill.get("SyncToken", sync_token)),
+                "original_due_date": orig_due_date,
+                "deferred_due_date": QBO_HOLD_SENTINEL_DUE_DATE,
+                "quarantine_ap_account_id": self.hold_ap_account_id,
                 "private_note": sparse_payload["PrivateNote"],
-                "ap_status": "ON_HOLD",
+                "ap_status": "QUARANTINED_ON_HOLD",
+                "http_status": post_resp.status_code,
+            }
+        finally:
+            if close_after:
+                client.close()
+
+    def release_bill_hold(
+        self,
+        bill_id: str,
+        realm_id: Optional[str] = None,
+        session: Optional[Session] = None,
+        tenant_id: str = "default",
+    ) -> dict[str, Any]:
+        """Restore original APAccountRef and DueDate after a contractor submits a compliant invoice."""
+        effective_realm = realm_id or self.realm_id
+        token = (
+            self.ensure_fresh_access_token(session, tenant_id, effective_realm)
+            if effective_realm
+            else self.access_token
+        )
+        if not token or not effective_realm:
+            return {"qbo_action": "RELEASE_HOLD_DRY_RUN", "bill_id": bill_id}
+
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        base = self.base_url.rstrip("/")
+        get_url = f"{base}/v3/company/{effective_realm}/bill/{bill_id}?minorversion={self.minor_version}"
+        post_url = f"{base}/v3/company/{effective_realm}/bill?minorversion={self.minor_version}"
+
+        client = self.http_client or httpx.Client(timeout=15.0)
+        close_after = self.http_client is None
+        try:
+            get_resp = client.get(get_url, headers=headers)
+            get_resp.raise_for_status()
+            bill_obj = get_resp.json().get("Bill", {})
+            sync_token = str(bill_obj.get("SyncToken", "0"))
+            note = bill_obj.get("PrivateNote") or ""
+            orig_due = None
+            orig_ap = None
+            marker = "RESTORE_META="
+            idx = note.find(marker)
+            if idx != -1:
+                meta, _ = json.JSONDecoder().raw_decode(note[idx + len(marker):])
+                orig_due = meta.get("orig_due_date")
+                orig_ap = meta.get("orig_ap_account_ref")
+
+            sparse_payload: dict[str, Any] = {
+                "Id": str(bill_id),
+                "SyncToken": sync_token,
+                "sparse": True,
+                "PrivateNote": f"[COMPLIANCE_CLEARED 40 CFR 84.106] Hold released.",
+            }
+            if orig_due:
+                sparse_payload["DueDate"] = orig_due
+            if orig_ap:
+                sparse_payload["APAccountRef"] = orig_ap
+
+            post_resp = client.post(post_url, headers=headers, json=sparse_payload)
+            post_resp.raise_for_status()
+            return {
+                "qbo_action": "PAYMENT_HOLD_RELEASED",
+                "bill_id": str(bill_id),
+                "restored_due_date": orig_due,
+                "restored_ap_account_ref": orig_ap,
                 "http_status": post_resp.status_code,
             }
         finally:
@@ -162,7 +333,6 @@ class ParsedInboundEmail:
 
 
 def extract_facility_id_from_recipient(recipient: str) -> str:
-    """Parse deterministic intake address e.g. site-fac_ca_04@ingest.domain.com -> fac_ca_04."""
     match = re.search(r"(?:site[-_+]|fac[-_+])?([A-Za-z0-9_.-]+)@", recipient.strip())
     if not match:
         return "default_facility"
@@ -173,11 +343,10 @@ def extract_facility_id_from_recipient(recipient: str) -> str:
 
 
 def parse_inbound_email_webhook(payload: dict[str, Any]) -> ParsedInboundEmail:
-    """Normalize inbound email webhook payloads from Postmark, Resend, or Amazon SES."""
     if "FromFull" in payload or "MessageStream" in payload or ("Attachments" in payload and "From" in payload):
         sender = (payload.get("FromFull") or {}).get("Email") or payload.get("From", "")
         recipient = payload.get("OriginalRecipient") or payload.get("To", "")
-        facility_id = payload.get("facility_id") or extract_facility_id_from_recipient(recipient)
+        facility_id = extract_facility_id_from_recipient(recipient)
         attachments: list[InboundAttachment] = []
         for att in payload.get("Attachments", []):
             raw_b64 = att.get("Content", "")
@@ -203,7 +372,7 @@ def parse_inbound_email_webhook(payload: dict[str, Any]) -> ParsedInboundEmail:
         data = payload.get("data", payload)
         to_val = data.get("to", [""])
         recipient = to_val[0] if isinstance(to_val, list) and to_val else str(to_val)
-        facility_id = payload.get("facility_id") or data.get("facility_id") or extract_facility_id_from_recipient(recipient)
+        facility_id = extract_facility_id_from_recipient(recipient)
         attachments = []
         for att in data.get("attachments", []):
             raw_b64 = att.get("content", "")
@@ -229,7 +398,7 @@ def parse_inbound_email_webhook(payload: dict[str, Any]) -> ParsedInboundEmail:
     destinations = mail.get("destination") or [payload.get("to", "site-default@ingest.local")]
     recipient = destinations[0]
     headers = mail.get("commonHeaders", {})
-    facility_id = payload.get("facility_id") or extract_facility_id_from_recipient(recipient)
+    facility_id = extract_facility_id_from_recipient(recipient)
     attachments = []
     for att in payload.get("attachments", []):
         raw_b64 = att.get("content_base64") or att.get("content", "")
@@ -259,7 +428,6 @@ def build_vendor_bounce_back_email(
     defects: list[str],
     base_url: str = BASE_PUBLIC_URL,
 ) -> dict[str, Any]:
-    """Generate automated 40 CFR § 84.106(l)(2) contractor bounce-back email."""
     bullet_lines = "\n".join(f"  - {d}" for d in defects)
     subject = f"ACTION REQUIRED: Invoice #{invoice_number} placed on 40 CFR § 84.106 compliance hold"
     body = (
@@ -324,7 +492,6 @@ def resolve_circuit(
     raw_unit_identifier: str,
     serial_number: Optional[str] = None,
 ) -> Optional[Circuit]:
-    """Match incoming invoice unit tag or serial number strictly within tenant_id + facility_id."""
     conditions = [
         Circuit.circuit_id == raw_unit_identifier,
         Circuit.unit_identifier.ilike(raw_unit_identifier.strip()),
@@ -726,7 +893,6 @@ def process_extracted_invoice(
     qbo_client: Optional[QBOClient] = None,
     base_url: str = BASE_PUBLIC_URL,
 ) -> dict[str, Any]:
-    """Run AP Completeness Gate, entity resolution, deterministic math, live QBO hold, and clock management."""
     defects = validate_completeness(invoice.model_dump(mode="json"))
     if defects:
         hold_event_id = _new_id("evt")
@@ -781,6 +947,8 @@ def process_extracted_invoice(
                 invoice_number=invoice.invoice_number,
                 defects=defects,
                 realm_id=qbo_realm_id,
+                session=session,
+                tenant_id=tenant_id,
             )
         return result
 
@@ -954,19 +1122,29 @@ def complete_clock_by_token(
     ticket_filename: str = "zero_dollar_verification_ticket.pdf",
     base_url: str = BASE_PUBLIC_URL,
 ) -> dict[str, Any]:
-    """Close an open compliance clock via hardened single-use magic link."""
+    """Close an open compliance clock atomically via single-use magic link (race-safe under concurrency)."""
     clock = _get_clock_by_raw_token(session, token)
-    claim = session.execute(update(ComplianceClock).where(
-        ComplianceClock.clock_id == clock.clock_id,
-        ComplianceClock.completion_token_hash == hash_token(token),
-        ComplianceClock.token_used_at.is_(None),
-        ComplianceClock.token_revoked_at.is_(None),
-        ComplianceClock.token_expires_at > utcnow(),
-        ComplianceClock.status != "CLOSED",
-    ).values(token_used_at=utcnow()).execution_options(synchronize_session=False))
-    if claim.rowcount != 1:
+    now = utcnow()
+
+    # Atomic conditional UPDATE prevents concurrent race conditions (strictly 1 winner, all others 409)
+    claim_stmt = (
+        update(ComplianceClock)
+        .where(
+            and_(
+                ComplianceClock.clock_id == clock.clock_id,
+                ComplianceClock.completion_token_hash == hash_token(token),
+                ComplianceClock.token_expires_at > now,
+                ComplianceClock.token_used_at.is_(None),
+                ComplianceClock.token_revoked_at.is_(None),
+            )
+        )
+        .values(token_used_at=now).execution_options(synchronize_session="fetch")
+    )
+    claim_res = session.execute(claim_stmt)
+    if claim_res.rowcount != 1:
         session.rollback()
-        raise TokenReplayError("Clock token is no longer available.")
+        raise TokenReplayError("This compliance clock magic link has already been consumed concurrently.")
+
     circuit = session.get(Circuit, clock.circuit_id)
     assert circuit is not None
 
@@ -997,6 +1175,7 @@ def complete_clock_by_token(
 
     if event_type in ("INITIAL_VERIFICATION_TEST", "FOLLOWUP_VERIFICATION_TEST"):
         if not req.verification_test_method or req.verification_test_passed is None:
+            session.rollback()
             raise ValueError(
                 "Verification test closure requires both verification_test_method and verification_test_passed."
             )
@@ -1030,10 +1209,6 @@ def complete_clock_by_token(
     session.flush()
 
     opened_followup: list[dict[str, Any]] = []
-    # Mark single-use token as consumed on submission to prevent replay
-    now = utcnow()
-    clock.token_used_at = now
-
     if event_type in ("INITIAL_VERIFICATION_TEST", "FOLLOWUP_VERIFICATION_TEST") and not req.verification_test_passed:
         clock_status = "OPEN"
     else:
@@ -1105,19 +1280,24 @@ def confirm_baseline_by_token(
     req: BaselineConfirmationRequest,
     base_url: str = BASE_PUBLIC_URL,
 ) -> dict[str, Any]:
-    """Confirm an unrecognized circuit's baseline full charge via hardened single-use magic link."""
     pending = _get_pending_event_by_baseline_token(session, token)
-    claim = session.execute(update(EventLedger).where(
-        EventLedger.event_id == pending.event_id,
-        EventLedger.baseline_token_hash == hash_token(token),
-        EventLedger.baseline_token_used_at.is_(None),
-        EventLedger.baseline_token_revoked_at.is_(None),
-        EventLedger.baseline_token_expires_at > utcnow(),
-        EventLedger.status != "SUPERSEDED_BY_BASELINE",
-    ).values(baseline_token_used_at=utcnow()).execution_options(synchronize_session=False))
-    if claim.rowcount != 1:
+    now = utcnow()
+    claim_res = session.execute(
+        update(EventLedger)
+        .where(
+            and_(
+                EventLedger.event_id == pending.event_id,
+                EventLedger.baseline_token_hash == hash_token(token),
+                EventLedger.baseline_token_expires_at > now,
+                EventLedger.baseline_token_used_at.is_(None),
+                EventLedger.baseline_token_revoked_at.is_(None),
+            )
+        )
+        .values(baseline_token_used_at=now).execution_options(synchronize_session="fetch")
+    )
+    if claim_res.rowcount != 1:
         session.rollback()
-        raise TokenReplayError("Baseline token is no longer available.")
+        raise TokenReplayError("This baseline confirmation magic link has already been consumed concurrently.")
 
     ref_info = lookup_refrigerant(req.refrigerant)
     circuit_id = req.circuit_id or _new_id("ckt")
@@ -1196,7 +1376,6 @@ def confirm_baseline_by_token(
     )
     pending.status = "SUPERSEDED_BY_BASELINE"
     pending.circuit_id = circuit.circuit_id
-    pending.baseline_token_used_at = utcnow()
     eval_res = _evaluate_and_commit_line(
         session=session,
         tenant_id=pending.tenant_id,
@@ -1219,18 +1398,19 @@ def ingest_inbound_email(
     session: Session,
     payload: dict[str, Any],
     extractor: TieredVLMExtractor,
-    tenant_id: str = "default",
+    tenant_id: str,
+    facility_id_override: Optional[str] = None,
     base_url: str = BASE_PUBLIC_URL,
 ) -> dict[str, Any]:
-    """End-to-end inbound email webhook handler (Postmark/Resend/SES) scoped to tenant_id."""
     parsed = parse_inbound_email_webhook(payload)
+    target_facility = facility_id_override or parsed.facility_id
 
     if not is_hvac_document(parsed.subject, parsed.sender_email, parsed.text_body):
         return {
             "status": "IGNORED_NON_HVAC",
             "provider": parsed.provider,
             "tenant_id": tenant_id,
-            "facility_id": parsed.facility_id,
+            "facility_id": target_facility,
             "subject": parsed.subject,
         }
 
@@ -1239,7 +1419,7 @@ def ingest_inbound_email(
             "status": "IGNORED_NO_ATTACHMENTS",
             "provider": parsed.provider,
             "tenant_id": tenant_id,
-            "facility_id": parsed.facility_id,
+            "facility_id": target_facility,
         }
 
     outcomes: list[dict[str, Any]] = []
@@ -1247,7 +1427,7 @@ def ingest_inbound_email(
         invoice, r2_key = extractor.extract_document(
             content=att.content,
             filename=att.filename,
-            facility_id=parsed.facility_id,
+            facility_id=target_facility,
             mime_type=att.content_type,
             tenant_id=tenant_id,
         )
@@ -1256,7 +1436,7 @@ def ingest_inbound_email(
         outcomes.append(
             process_extracted_invoice(
                 session=session,
-                facility_id=parsed.facility_id,
+                facility_id=target_facility,
                 invoice=invoice,
                 r2_key=r2_key,
                 tenant_id=tenant_id,
@@ -1267,7 +1447,7 @@ def ingest_inbound_email(
     return {
         "provider": parsed.provider,
         "tenant_id": tenant_id,
-        "facility_id": parsed.facility_id,
+        "facility_id": target_facility,
         "processed_count": len(outcomes),
         "outcomes": outcomes,
     }
