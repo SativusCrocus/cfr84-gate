@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: cfr84-gate-scanner
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: CFR84_REQUIRE_WEBHOOK_SIGNATURES
+        value: "true"
+      - key: CFR84_ALLOW_INSECURE_DEV
+        value: "false"
+      - key: CFR84_BASE_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: CFR84_API_KEYS_JSON
+        sync: false
+      - key: QBO_WEBHOOK_VERIFIER_TOKEN
+        sync: false
+      - key: QBO_ACCESS_TOKEN
+        sync: false
+      - key: QBO_REALM_ID
+        sync: false
+      - key: R2_ENDPOINT_URL
+        sync: false
+      - key: R2_BUCKET_NAME
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_OBJECT_LOCK_MODE
+        value: "COMPLIANCE"

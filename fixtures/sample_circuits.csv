@@ -1,0 +1,6 @@
+circuit_id,facility_id,state_code,unit_identifier,model_number,serial_number,category,full_charge_lbs,full_charge_method,refrigerant,install_date,method_locked,needs_ipr_shutdown
+ckt_rack_a_medtemp,fac_ca_oakland_04,CA,Rack A MedTemp,Hussmann-RLN-55,SN-CA-99401,COMMERCIAL_REFRIGERATION,55.0,NAMEPLATE,R-404A,2021-06-15,ROLLING_AVERAGE,false
+ckt_cooler_ann_50,fac_tx_dallas_01,TX,Walk-In Cooler #2,Bohn-BHT050,SN-TX-22019,COMMERCIAL_REFRIGERATION,50.0,NAMEPLATE,R-448A,2022-03-10,ANNUALIZING,false
+ckt_cooler_roll_50,fac_tx_dallas_02,TX,Walk-In Cooler #2,Bohn-BHT050,SN-TX-22020,COMMERCIAL_REFRIGERATION,50.0,NAMEPLATE,R-448A,2022-03-10,ROLLING_AVERAGE,false
+ckt_ny_chiller_60,fac_ny_albany_01,NY,Chiller-1A,Trane-RTAC-60,SN-NY-88412,COMFORT_COOLING,60.0,ENGINEERING_CALC,R-454B,2025-05-01,ROLLING_AVERAGE,false
+ckt_wa_ipr_1600,fac_wa_seattle_01,WA,Blast-Freezer-IPR1,Frick-RXF-1600,SN-WA-77101,IPR,1600.0,WEIGHED,R-404A,2019-09-01,ROLLING_AVERAGE,true

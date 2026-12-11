@@ -1,0 +1,29 @@
+{
+  "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "vendor_name": "Pacific Coast Refrigeration Inc.",
+  "vendor_email": "billing@pcr-hvac.example",
+  "invoice_number": "INV-CA-8814",
+  "invoice_date": "2026-08-15",
+  "service_date": "2026-08-14",
+  "job_site_address": "1420 Broadway, Oakland, CA 94612",
+  "technician_name": "J. Chen",
+  "epa_608_cert_number": "EPA-608-UNIV-55109",
+  "is_lump_sum_refrigerant_suspected": false,
+  "extraction_confidence": 0.96,
+  "extraction_tier": "TIER1_GEMINI_2_5_FLASH",
+  "line_events": [
+    {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Rack A MedTemp",
+      "model_number": "Hussmann-RLN-55",
+      "serial_number": "SN-CA-99401",
+      "refrigerant_ashrae_code": "R-404A",
+      "lbs_added": 8.0,
+      "lbs_recovered": 0.0,
+      "lbs_purged_destroyed_98pct": 0.0,
+      "unit_price_usd": 42.0,
+      "line_total_usd": 336.0,
+      "leak_location_notes": "Evaporator TXV flare nut weeping"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cfr84-gate"
+version = "2.0.0"
+description = "Headless Accounts Payable (AP) Refrigerant Compliance Gate & Ledger for 40 CFR Part 84 Subpart C + CA CARB RMP / NY Part 494 / WA WAC 173-443"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "sqlalchemy>=2.0.30",
+    "psycopg[binary]>=3.2.0",
+    "pydantic>=2.0.0",
+    "google-genai>=1.0.0",
+    "anthropic>=0.40.0",
+    "openpyxl>=3.1.2",
+    "httpx>=0.27.0",
+    "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["cfr84_gate*"]
+
+[tool.setuptools.package-data]
+cfr84_gate = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

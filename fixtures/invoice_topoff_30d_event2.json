@@ -1,0 +1,29 @@
+{
+  "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "vendor_name": "Lone Star Cold Chain Services",
+  "vendor_email": "ap@lonestarcold.example",
+  "invoice_number": "INV-2026-0531",
+  "invoice_date": "2026-06-02",
+  "service_date": "2026-05-31",
+  "job_site_address": "800 Commerce St, Dallas, TX 75202",
+  "technician_name": "D. Vance",
+  "epa_608_cert_number": "EPA-608-UNIV-88412",
+  "is_lump_sum_refrigerant_suspected": false,
+  "extraction_confidence": 0.98,
+  "extraction_tier": "TIER1_GEMINI_2_5_FLASH",
+  "line_events": [
+    {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Walk-In Cooler #2",
+      "model_number": "Bohn-BHT050",
+      "serial_number": "SN-TX-22019",
+      "refrigerant_ashrae_code": "R-448A",
+      "lbs_added": 2.0,
+      "lbs_recovered": 0.0,
+      "lbs_purged_destroyed_98pct": 0.0,
+      "unit_price_usd": 38.0,
+      "line_total_usd": 76.0,
+      "leak_location_notes": "Follow-up 2-lb top-off 30 days later (48.67% Annualizing vs 8.0% Rolling Average)"
+    }
+  ]
+}

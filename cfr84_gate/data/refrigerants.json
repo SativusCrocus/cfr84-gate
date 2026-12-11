@@ -1,0 +1,125 @@
+{
+  "metadata": {
+    "source": "40 CFR Part 84 Appendix A (100-yr AR4 GWP) & NY DEC Part 494 / IPCC AR5-AR6 (20-yr GWP)",
+    "updated": "2026-12-01"
+  },
+  "refrigerants": {
+    "R-404A": {
+      "ashrae_code": "R-404A",
+      "chemical_class": "HFC_BLEND",
+      "gwp_100": 3922.0,
+      "gwp_20": 6728.0,
+      "is_regulated_hfc": true,
+      "is_ods_only": false,
+      "notes": "Common commercial refrigeration blend; regulated under 40 CFR 84 Subpart C, CA, NY, WA."
+    },
+    "R-448A": {
+      "ashrae_code": "R-448A",
+      "chemical_class": "HFC_HFO_BLEND",
+      "gwp_100": 1387.0,
+      "gwp_20": 3328.0,
+      "is_regulated_hfc": true,
+      "is_ods_only": false,
+      "notes": "Solstice N40; lower-GWP R-404A retrofit blend, still regulated under Subpart C."
+    },
+    "R-449A": {
+      "ashrae_code": "R-449A",
+      "chemical_class": "HFC_HFO_BLEND",
+      "gwp_100": 1397.0,
+      "gwp_20": 3337.0,
+      "is_regulated_hfc": true,
+      "is_ods_only": false,
+      "notes": "Opteon XP40; lower-GWP R-404A retrofit blend, still regulated under Subpart C."
+    },
+    "R-410A": {
+      "ashrae_code": "R-410A",
+      "chemical_class": "HFC_BLEND",
+      "gwp_100": 2088.0,
+      "gwp_20": 4704.0,
+      "is_regulated_hfc": true,
+      "is_ods_only": false,
+      "notes": "Standard legacy comfort cooling / VRF refrigerant."
+    },
+    "R-134a": {
+      "ashrae_code": "R-134a",
+      "chemical_class": "HFC",
+      "gwp_100": 1430.0,
+      "gwp_20": 4144.0,
+      "is_regulated_hfc": true,
+      "is_ods_only": false,
+      "notes": "Medium-temperature refrigeration and chillers."
+    },
+    "R-454B": {
+      "ashrae_code": "R-454B",
+      "chemical_class": "HFC_HFO_BLEND_A2L",
+      "gwp_100": 466.0,
+      "gwp_20": 1737.0,
+      "is_regulated_hfc": true,
+      "is_ods_only": false,
+      "notes": "A2L replacement for R-410A; regulated under Subpart C (GWP > 53 and contains HFC-32)."
+    },
+    "R-32": {
+      "ashrae_code": "R-32",
+      "chemical_class": "HFC_A2L",
+      "gwp_100": 675.0,
+      "gwp_20": 2693.0,
+      "is_regulated_hfc": true,
+      "is_ods_only": false,
+      "notes": "Single-component A2L HFC."
+    },
+    "R-22": {
+      "ashrae_code": "R-22",
+      "chemical_class": "HCFC_ODS",
+      "gwp_100": 1810.0,
+      "gwp_20": 5690.0,
+      "is_regulated_hfc": false,
+      "is_ods_only": true,
+      "notes": "Solely ODS (HCFC); exempt from 40 CFR 84 Subpart C, governed by legacy 40 CFR 82.157 (>= 50 lbs)."
+    },
+    "R-507A": {
+      "ashrae_code": "R-507A",
+      "chemical_class": "HFC_BLEND",
+      "gwp_100": 3985.0,
+      "gwp_20": 6980.0,
+      "is_regulated_hfc": true,
+      "is_ods_only": false,
+      "notes": "Low-temp commercial refrigeration HFC blend."
+    },
+    "R-407A": {
+      "ashrae_code": "R-407A",
+      "chemical_class": "HFC_BLEND",
+      "gwp_100": 2107.0,
+      "gwp_20": 4630.0,
+      "is_regulated_hfc": true,
+      "is_ods_only": false,
+      "notes": "Commercial refrigeration HFC blend."
+    },
+    "R-744": {
+      "ashrae_code": "R-744",
+      "chemical_class": "NATURAL_CO2",
+      "gwp_100": 1.0,
+      "gwp_20": 1.0,
+      "is_regulated_hfc": false,
+      "is_ods_only": false,
+      "notes": "Carbon dioxide; exempt from Subpart C (GWP <= 53) and state RMPs."
+    },
+    "R-1234yf": {
+      "ashrae_code": "R-1234yf",
+      "chemical_class": "HFO",
+      "gwp_100": 4.0,
+      "gwp_20": 1.0,
+      "is_regulated_hfc": false,
+      "is_ods_only": false,
+      "notes": "Low-GWP HFO substitute; exempt from Subpart C (GWP <= 53)."
+    },
+    "R-1233zd(E)": {
+      "ashrae_code": "R-1233zd(E)",
+      "chemical_class": "HCFO",
+      "gwp_100": 1.0,
+      "gwp_20": 14.0,
+      "is_regulated_hfc": false,
+      "is_ods_only": false,
+      "notes": "Low-pressure chiller substitute; exempt federally (100-yr GWP <= 53) but triggers NY Part 494 (20-yr GWP >= 10)."
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "source_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+  "vendor_name": "Pacific Coast Refrigeration Inc.",
+  "vendor_email": "billing@pcr-hvac.example",
+  "invoice_number": "TICKET-ZERO-8822",
+  "invoice_date": "2026-08-22",
+  "service_date": "2026-08-22",
+  "job_site_address": "1420 Broadway, Oakland, CA 94612",
+  "technician_name": "J. Chen",
+  "epa_608_cert_number": "EPA-608-UNIV-55109",
+  "is_lump_sum_refrigerant_suspected": false,
+  "extraction_confidence": 0.99,
+  "extraction_tier": "TIER1_GEMINI_2_5_FLASH",
+  "line_events": [
+    {
+      "event_type": "FOLLOWUP_VERIFICATION_TEST",
+      "raw_unit_identifier": "Rack A MedTemp",
+      "model_number": "Hussmann-RLN-55",
+      "serial_number": "SN-CA-99401",
+      "refrigerant_ashrae_code": "R-404A",
+      "lbs_added": 0.0,
+      "verification_test_method": "Electronic Ultrasonic + Soap Bubble",
+      "verification_test_passed": true,
+      "leak_location_notes": "Zero leak detected at TXV flare nut after 5 days normal operating pressure"
+    }
+  ]
+}

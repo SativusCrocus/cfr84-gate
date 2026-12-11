@@ -1,0 +1,29 @@
+{
+  "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "vendor_name": "Bay Area Mechanical & Refrigeration LLC",
+  "vendor_email": "billing@bayareamech.example",
+  "invoice_number": "INV-4821",
+  "invoice_date": "2026-08-18",
+  "service_date": null,
+  "job_site_address": "1420 Broadway, Oakland, CA 94612",
+  "technician_name": "M. Ramirez",
+  "epa_608_cert_number": null,
+  "is_lump_sum_refrigerant_suspected": true,
+  "extraction_confidence": 0.86,
+  "extraction_tier": "TIER1_GEMINI_2_5_FLASH",
+  "line_events": [
+    {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Rack A MedTemp",
+      "model_number": "Hussmann-RLN-55",
+      "serial_number": "SN-CA-99401",
+      "refrigerant_ashrae_code": null,
+      "lbs_added": null,
+      "lbs_recovered": null,
+      "lbs_purged_destroyed_98pct": null,
+      "verification_test_method": null,
+      "verification_test_passed": null,
+      "leak_location_notes": "Flat-rate leak repair & recharge bundle — $1,450.00"
+    }
+  ]
+}
