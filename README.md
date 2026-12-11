@@ -1,3 +1,7 @@
+<div align="center">
+<img src="docs/assets/architecture.svg" alt="Animated system architecture" width="100%" />
+</div>
+
 # cfr84-gate
 
 **Refrigerant compliance, at the accounts-payable boundary.**
@@ -24,6 +28,10 @@ The implementation models selected requirements of EPA 40 CFR Part 84 Subpart C 
 | Decision | ap_gate.py, math_engine.py | Completeness, circuit resolution, deterministic calculations and clocks |
 | Persistence | models.py | SQLAlchemy circuits, event ledger and compliance clocks |
 | Outputs | exporter.py | Audit ZIP, SHA-256 manifest, arithmetic CSV and XLSX |
+
+![Animated AP decision workflow](docs/assets/decision.svg)
+
+[Engineering architecture and trust boundaries](docs/ARCHITECTURE.md) · [Security policy](SECURITY.md)
 
 ## Deployment boundaries
 
