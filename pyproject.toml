@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cfr84-gate"
-version = "2.1.0"
+version = "2.2.0"
 description = "Production-Hardened AP Refrigerant Compliance Gate, Ledger & Free March 1, 2027 EPA HAWK Backfill Scanner"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -34,7 +34,7 @@ dev = [
 include = ["cfr84_gate*"]
 
 [tool.setuptools.package-data]
-cfr84_gate = ["data/*.json"]
+cfr84_gate = ["data/*.json", "web/*.html", "web/*.css", "web/*.js", "web/*.json", "web/*.csv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

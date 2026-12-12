@@ -7,7 +7,7 @@
 
   [![CI](https://github.com/SativusCrocus/cfr84-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/SativusCrocus/cfr84-gate/actions/workflows/ci.yml)
   ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
-  ![Version](https://img.shields.io/badge/version-2.1.0-0d9488)
+  ![Version](https://img.shields.io/badge/version-2.2.0-0d9488)
   ![License](https://img.shields.io/badge/license-MIT-64748b)
 
   [Quickstart](#quickstart) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [Validation](#validation)
@@ -16,9 +16,15 @@
 CFR84 Gate is a headless FastAPI invoice-evaluation and audit-preparation service for HVAC/R operators. It models selected provisions of EPA AIM Act 40 CFR Part 84 Subpart C and CA CARB RMP, NY DEC Part 494 and WA WAC 173-443 overlays. A standalone, no-login backfill scanner compares annualizing and rolling-average calculations and highlights potential chronic-leaker reporting obligations.
 
 
-> **V2.1 staging candidate, not production-approved.** Provider interactions are tested with simulated HTTP. Due-date deferral and AP account reassignment do not prove payment blocking. R2 HEAD metadata is not proof of immutable retention. Independent legal/engineering review, provider sandbox validation and operational security checks are mandatory before statutory reliance. The supplied scanner deadline is not independently verified.
+> **V2.2 staging candidate, not production-approved.** Provider interactions are tested with simulated HTTP. Due-date deferral and AP account reassignment do not prove payment blocking. R2 HEAD metadata is not proof of immutable retention. Independent legal/engineering review, provider sandbox validation and operational security checks are mandatory before statutory reliance. The supplied scanner deadline is not independently verified.
 
 ![Animated AP decision workflow](docs/assets/decision.svg)
+
+## Web workspace (v2.2)
+
+Open `/` or `/tools/backfill-scanner` after starting FastAPI. The responsive frontend includes a dark/light theme, synthetic 12-store demo, comparison charts, searchable results, filtered CSV export, evidence-review previews and a site-price calculator. Static assets are packaged with the Python module and require no external CDN or build chain.
+
+Public uploads accept CSV or structured JSON containing equipment baselines and invoices. The multipart route `/tools/backfill-scanner/upload` returns per-facility results. PDF extraction is deliberately disabled here: unstructured files may contain sensitive data and do not establish equipment baselines. Authenticated ingestion remains separate. The operator checkout requires a provisioned tenant API key; no anonymous tenant creation or live onboarding is claimed. The public scanner is not an official regulatory determination.
 
 ## What's New in v2.1 (P0 / P1 / P2 Hardening)
 
@@ -49,7 +55,7 @@ uvicorn cfr84_gate.api:app --reload
 
 ## Validation
 
-31 local tests passed on SQLite; fresh SQLite migration upgrade and schema comparison passed. CI includes a PostgreSQL service and vulnerability audit; no remote result is claimed. The direct dependency pins are not a complete reproducible lock.
+Local regression tests run on SQLite; fresh SQLite migration upgrade and schema comparison passed. CI includes a PostgreSQL service and vulnerability audit; no remote result is claimed. The direct dependency pins are not a complete reproducible lock.
 
 ## Deployment gates
 

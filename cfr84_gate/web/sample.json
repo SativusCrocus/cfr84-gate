@@ -1,0 +1,498 @@
+[
+ {
+  "facility_id": "store_01_ca_oakland",
+  "circuits": [
+   {
+    "circuit_id": "s01_rack_a_medtemp",
+    "unit_identifier": "Rack A MedTemp",
+    "state_code": "CA",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 55,
+    "refrigerant": "R-404A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Pacific Coast Refrigeration",
+    "invoice_number": "PCR-2026-8814",
+    "service_date": "2026-04-12",
+    "technician_name": "J. Chen",
+    "epa_608_cert_number": "EPA-608-UNIV-55109",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Rack A MedTemp",
+      "refrigerant_ashrae_code": "R-404A",
+      "lbs_added": 32
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   },
+   {
+    "vendor_name": "Pacific Coast Refrigeration",
+    "invoice_number": "PCR-2026-9420",
+    "service_date": "2026-08-19",
+    "technician_name": "J. Chen",
+    "epa_608_cert_number": "EPA-608-UNIV-55109",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Rack A MedTemp",
+      "refrigerant_ashrae_code": "R-404A",
+      "lbs_added": 41
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_02_ca_fresno",
+  "circuits": [
+   {
+    "circuit_id": "s02_frozen_rack_b",
+    "unit_identifier": "Frozen Rack B",
+    "state_code": "CA",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 120,
+    "refrigerant": "R-448A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Central Valley HVAC",
+    "invoice_number": "CVH-2026-3102",
+    "service_date": "2026-06-05",
+    "technician_name": "M. Torres",
+    "epa_608_cert_number": "EPA-608-T2-90441",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Frozen Rack B",
+      "refrigerant_ashrae_code": "R-448A",
+      "lbs_added": 6
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   },
+   {
+    "vendor_name": "Central Valley HVAC",
+    "invoice_number": "CVH-2026-3590",
+    "service_date": "2026-07-10",
+    "technician_name": "M. Torres",
+    "epa_608_cert_number": null,
+    "is_lump_sum_refrigerant_suspected": true,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Frozen Rack B",
+      "refrigerant_ashrae_code": null,
+      "lbs_added": null
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_03_ny_albany",
+  "circuits": [
+   {
+    "circuit_id": "s03_produce_chiller",
+    "unit_identifier": "Produce Chiller-1A",
+    "state_code": "NY",
+    "category": "COMFORT_COOLING",
+    "full_charge_lbs": 60,
+    "refrigerant": "R-454B",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Empire State Mechanical",
+    "invoice_number": "ESM-2026-1140",
+    "service_date": "2026-07-18",
+    "technician_name": "D. Kowalski",
+    "epa_608_cert_number": "EPA-608-UNIV-31822",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Produce Chiller-1A",
+      "refrigerant_ashrae_code": "R-454B",
+      "lbs_added": 9
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_04_wa_seattle",
+  "circuits": [
+   {
+    "circuit_id": "s04_dairy_rack",
+    "unit_identifier": "Dairy Rack #1",
+    "state_code": "WA",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 100,
+    "refrigerant": "R-449A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Cascade Cold Systems",
+    "invoice_number": "CCS-2026-4410",
+    "service_date": "2026-05-22",
+    "technician_name": "R. Patel",
+    "epa_608_cert_number": "EPA-608-UNIV-77412",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Dairy Rack #1",
+      "refrigerant_ashrae_code": "R-449A",
+      "lbs_added": 18
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_05_tx_dallas",
+  "circuits": [
+   {
+    "circuit_id": "s05_walkin_cooler_2",
+    "unit_identifier": "Walk-In Cooler #2",
+    "state_code": "TX",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 50,
+    "refrigerant": "R-448A",
+    "method_locked": "ANNUALIZING"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Lone Star Refrigeration",
+    "invoice_number": "LSR-2026-0510",
+    "service_date": "2026-05-01",
+    "technician_name": "B. Alvarez",
+    "epa_608_cert_number": "EPA-608-UNIV-61920",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Walk-In Cooler #2",
+      "refrigerant_ashrae_code": "R-448A",
+      "lbs_added": 2
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   },
+   {
+    "vendor_name": "Lone Star Refrigeration",
+    "invoice_number": "LSR-2026-0602",
+    "service_date": "2026-05-31",
+    "technician_name": "B. Alvarez",
+    "epa_608_cert_number": "EPA-608-UNIV-61920",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Walk-In Cooler #2",
+      "refrigerant_ashrae_code": "R-448A",
+      "lbs_added": 2
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_06_tx_austin",
+  "circuits": [
+   {
+    "circuit_id": "s06_meat_case_rack",
+    "unit_identifier": "Meat Case Rack C",
+    "state_code": "TX",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 80,
+    "refrigerant": "R-404A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Lone Star Refrigeration",
+    "invoice_number": "LSR-2026-1904",
+    "service_date": "2026-03-14",
+    "technician_name": "B. Alvarez",
+    "epa_608_cert_number": "EPA-608-UNIV-61920",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Meat Case Rack C",
+      "refrigerant_ashrae_code": "R-404A",
+      "lbs_added": 54
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   },
+   {
+    "vendor_name": "Lone Star Refrigeration",
+    "invoice_number": "LSR-2026-2788",
+    "service_date": "2026-09-20",
+    "technician_name": "B. Alvarez",
+    "epa_608_cert_number": "EPA-608-UNIV-61920",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Meat Case Rack C",
+      "refrigerant_ashrae_code": "R-404A",
+      "lbs_added": 52
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_07_oh_columbus",
+  "circuits": [
+   {
+    "circuit_id": "s07_bakery_freezer",
+    "unit_identifier": "Bakery Freezer #1",
+    "state_code": "OH",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 45,
+    "refrigerant": "R-448A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Midwest Commercial Cooling",
+    "invoice_number": "MCC-2026-7712",
+    "service_date": "2026-06-15",
+    "technician_name": "K. Miller",
+    "epa_608_cert_number": null,
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Bakery Freezer #1",
+      "refrigerant_ashrae_code": "R-448A",
+      "lbs_added": 7.5
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_08_pa_pittsburgh",
+  "circuits": [
+   {
+    "circuit_id": "s08_deli_cooler",
+    "unit_identifier": "Deli Walk-In #3",
+    "state_code": "PA",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 40,
+    "refrigerant": "R-449A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Keystone HVAC Services",
+    "invoice_number": "KHS-2026-5081",
+    "service_date": "2026-08-03",
+    "technician_name": "S. Novak",
+    "epa_608_cert_number": "EPA-608-UNIV-12084",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Deli Walk-In #3",
+      "refrigerant_ashrae_code": "R-449A",
+      "lbs_added": 3
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_09_ny_buffalo",
+  "circuits": [
+   {
+    "circuit_id": "s09_ice_cream_rack",
+    "unit_identifier": "Ice Cream LowTemp Rack",
+    "state_code": "NY",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 95,
+    "refrigerant": "R-404A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Empire State Mechanical",
+    "invoice_number": "ESM-2026-4912",
+    "service_date": "2026-04-28",
+    "technician_name": "D. Kowalski",
+    "epa_608_cert_number": "EPA-608-UNIV-31822",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Ice Cream LowTemp Rack",
+      "refrigerant_ashrae_code": "R-404A",
+      "lbs_added": 22
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_10_wa_tacoma",
+  "circuits": [
+   {
+    "circuit_id": "s10_seafood_rack",
+    "unit_identifier": "Seafood Prep Rack",
+    "state_code": "WA",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 65,
+    "refrigerant": "R-448A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Cascade Cold Systems",
+    "invoice_number": "CCS-2026-6205",
+    "service_date": "2026-07-02",
+    "technician_name": "R. Patel",
+    "epa_608_cert_number": "EPA-608-UNIV-77412",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Seafood Prep Rack",
+      "refrigerant_ashrae_code": "R-448A",
+      "lbs_added": 4.5
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_11_ca_sacramento",
+  "circuits": [
+   {
+    "circuit_id": "s11_floral_cooler",
+    "unit_identifier": "Floral Cooler #1",
+    "state_code": "CA",
+    "category": "COMMERCIAL_REFRIGERATION",
+    "full_charge_lbs": 30,
+    "refrigerant": "R-448A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Pacific Coast Refrigeration",
+    "invoice_number": "PCR-2026-7100",
+    "service_date": "2026-09-09",
+    "technician_name": "J. Chen",
+    "epa_608_cert_number": "EPA-608-UNIV-55109",
+    "is_lump_sum_refrigerant_suspected": false,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Floral Cooler #1",
+      "refrigerant_ashrae_code": "R-448A",
+      "lbs_added": 2.5
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ },
+ {
+  "facility_id": "store_12_oh_cleveland",
+  "circuits": [
+   {
+    "circuit_id": "s12_rtu_main_sales",
+    "unit_identifier": "Sales Floor RTU-4",
+    "state_code": "OH",
+    "category": "COMFORT_COOLING",
+    "full_charge_lbs": 35,
+    "refrigerant": "R-410A",
+    "method_locked": "ROLLING_AVERAGE"
+   }
+  ],
+  "invoices": [
+   {
+    "vendor_name": "Midwest Commercial Cooling",
+    "invoice_number": "MCC-2026-8801",
+    "service_date": "2026-08-27",
+    "technician_name": "K. Miller",
+    "epa_608_cert_number": "EPA-608-UNIV-44210",
+    "is_lump_sum_refrigerant_suspected": true,
+    "line_events": [
+     {
+      "event_type": "REFRIGERANT_ADDITION",
+      "raw_unit_identifier": "Sales Floor RTU-4",
+      "refrigerant_ashrae_code": "R-410A",
+      "lbs_added": null
+     }
+    ],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "extraction_confidence": 1,
+    "extraction_tier": "FAST_PATH"
+   }
+  ]
+ }
+]

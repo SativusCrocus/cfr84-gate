@@ -1,0 +1,6 @@
+facility_id,state_code,circuit_id,unit_identifier,category,full_charge_lbs,refrigerant,method_locked,vendor_name,invoice_number,service_date,technician_name,epa_608_cert_number,lbs_added,is_lump_sum_refrigerant_suspected
+store_01_ca_oakland,CA,s01_rack_a,Rack A MedTemp,COMMERCIAL_REFRIGERATION,55.0,R-404A,ROLLING_AVERAGE,Pacific Coast Refrig,PCR-1001,2026-04-12,J. Chen,EPA-608-UNIV-55109,35.0,false
+store_01_ca_oakland,CA,s01_rack_a,Rack A MedTemp,COMMERCIAL_REFRIGERATION,55.0,R-404A,ROLLING_AVERAGE,Pacific Coast Refrig,PCR-1002,2026-08-19,J. Chen,EPA-608-UNIV-55109,38.0,false
+store_05_tx_dallas,TX,s05_cooler_2,Walk-In Cooler #2,COMMERCIAL_REFRIGERATION,50.0,R-448A,ANNUALIZING,Lone Star Refrig,LSR-2001,2026-05-01,B. Alvarez,EPA-608-UNIV-61920,2.0,false
+store_05_tx_dallas,TX,s05_cooler_2,Walk-In Cooler #2,COMMERCIAL_REFRIGERATION,50.0,R-448A,ANNUALIZING,Lone Star Refrig,LSR-2002,2026-05-31,B. Alvarez,EPA-608-UNIV-61920,2.0,false
+store_02_ca_fresno,CA,s02_frozen_b,Frozen Rack B,COMMERCIAL_REFRIGERATION,120.0,R-448A,ROLLING_AVERAGE,Central Valley HVAC,CVH-3590,2026-07-10,M. Torres,,,true

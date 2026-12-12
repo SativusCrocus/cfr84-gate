@@ -1,3 +1,3 @@
 """cfr84-gate: Headless AP Refrigerant Compliance Gate & Ledger."""
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"

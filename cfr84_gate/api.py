@@ -11,6 +11,9 @@ import threading
 import time
 import uuid
 from html import escape
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from cfr84_gate.web_upload import parse_uploads
 from datetime import date
 from typing import Any, Optional
 
@@ -52,7 +55,6 @@ from cfr84_gate.models import (
     TenantWebhookBinding,
     create_session_factory,
 )
-from cfr84_gate.scanner_ui import BACKFILL_SCANNER_HTML
 from cfr84_gate.schemas import (
     BackfillScanRequest,
     BaselineConfirmationRequest,
@@ -125,7 +127,7 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(
         title="cfr84-gate",
-        version="2.1.0",
+        version="2.2.0",
         description="Production-Hardened AP Refrigerant Compliance Gate, Billing & Free March 1, 2027 EPA HAWK Backfill Scanner",
     )
 
@@ -200,7 +202,7 @@ def create_app(
         return {
             "status": "ok",
             "service": "cfr84-gate",
-            "version": "2.1.0",
+            "version": "2.2.0",
             "r2_enabled": active_vault.r2_enabled,
             "qbo_live_enabled": active_qbo_client.is_live_configured,
             "stripe_live_enabled": active_stripe.is_live_configured,
@@ -217,10 +219,13 @@ def create_app(
 
     # --- Standalone Free March 1, 2027 EPA HAWK Backfill Scanner ---
 
+    web_dir = Path(__file__).parent / "web"
+    app.mount("/static", StaticFiles(directory=web_dir), name="static")
+
     @app.get("/", response_class=HTMLResponse)
     @app.get("/tools/backfill-scanner", response_class=HTMLResponse)
     def standalone_backfill_scanner_page() -> HTMLResponse:
-        return HTMLResponse(content=BACKFILL_SCANNER_HTML)
+        return HTMLResponse((web_dir / "index.html").read_text(encoding="utf-8"), headers={"Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
 
     @app.post("/tools/backfill-scanner")
     async def backfill_scanner(request: Request) -> dict[str, Any]:
@@ -253,9 +258,20 @@ def create_app(
                 detail="Free scanner supports up to 200 circuits and 500 invoices per request.",
             )
 
+        return evaluate_backfill(req)
+
+    def evaluate_backfill(req: BackfillScanRequest) -> dict[str, Any]:
         circuit_map: dict[str, CircuitBaseline] = {}
+        aliases = {}
         for c in req.circuits:
-            ref = lookup_refrigerant(c.refrigerant)
+            for alias in (c.circuit_id.lower(), c.unit_identifier.lower()):
+                if alias in aliases and aliases[alias] != c.circuit_id:
+                    raise HTTPException(422, "Ambiguous circuit identifiers.")
+                aliases[alias] = c.circuit_id
+            try:
+                ref = lookup_refrigerant(c.refrigerant)
+            except KeyError as exc:
+                raise HTTPException(422, "Unknown refrigerant code.") from exc
             baseline = CircuitBaseline(
                 circuit_id=c.circuit_id,
                 state_code=c.state_code.upper(),
@@ -296,6 +312,7 @@ def create_app(
             for line in inv.line_events:
                 ckt = circuit_map.get(line.raw_unit_identifier.lower())
                 if not ckt:
+                    defects_found.append({"invoice_number": inv.invoice_number, "vendor_name": inv.vendor_name, "defects": [f"No equipment baseline for {line.raw_unit_identifier}"]})
                     continue
 
                 if line.event_type == "FOLLOWUP_VERIFICATION_TEST" and line.verification_test_passed:
@@ -369,11 +386,38 @@ def create_app(
         return {
             "facility_id": req.facility_id,
             "invoices_scanned": len(req.invoices),
+            "circuits_meta": [c.model_dump(mode="json") for c in req.circuits],
             "incomplete_invoices": defects_found,
             "chronic_leaker_circuits_125pct": sorted(chronic_circuits),
             "evaluations": event_evaluations,
             "validation_notice": STATUTORY_VALIDATION_NOTICE,
         }
+
+    @app.post("/tools/backfill-scanner/sample")
+    def scanner_sample(request: Request) -> dict[str, Any]:
+        metrics.inc("cfr84_scanner_requests_total")
+        allowed, retry_after = scanner_limiter.check(request.client.host if request.client else "unknown")
+        if not allowed:
+            metrics.inc("cfr84_scanner_rate_limited_total")
+            raise HTTPException(429, "Rate limit exceeded.", headers={"Retry-After": str(retry_after)})
+        sample = json.loads((web_dir / "sample.json").read_text(encoding="utf-8"))
+        return {"stores": [evaluate_backfill(BackfillScanRequest.model_validate(group)) for group in sample]}
+
+    @app.post("/tools/backfill-scanner/upload")
+    async def scanner_upload(request: Request) -> dict[str, Any]:
+        metrics.inc("cfr84_scanner_requests_total")
+        allowed, retry_after = scanner_limiter.check(request.client.host if request.client else "unknown")
+        if not allowed:
+            metrics.inc("cfr84_scanner_rate_limited_total")
+            raise HTTPException(429, "Rate limit exceeded.", headers={"Retry-After": str(retry_after)})
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > max_body:
+                metrics.inc("cfr84_scanner_oversized_total")
+                raise HTTPException(413, "Upload exceeds request size limit.")
+            raw.extend(chunk)
+        groups = await parse_uploads(request, bytes(raw))
+        return {"stores": [evaluate_backfill(group) for group in groups]}
 
     # --- Authenticated, Tenant-Isolated Admin & Compliance Endpoints ---
 

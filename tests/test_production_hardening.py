@@ -358,9 +358,9 @@ def test_standalone_backfill_scanner_one_page_site(tmp_path: Path):
     for path in ("/", "/tools/backfill-scanner"):
         resp = client.get(path)
         assert resp.status_code == 200
-        assert "Free 30-Second EPA HAWK Backfill Risk Scanner" in resp.text
-        assert "$49 / site / month" in resp.text
-        assert "March 1, 2027" in resp.text
+        assert "Turn evidence into insight." in resp.text
+        assert "$49 <span>/ site / month" in resp.text
+        assert "Screening, not certification." in resp.text
 
 
 def test_restricted_facility_cannot_update_other_facility(tmp_path: Path):
