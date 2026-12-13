@@ -9,7 +9,9 @@ COPY alembic.ini ./
 COPY alembic ./alembic
 COPY requirements.lock ./
 
-RUN pip install --no-cache-dir .
+RUN python -m pip install --no-cache-dir --require-hashes -r requirements.lock \
+    && python -m pip install --no-cache-dir --no-deps . \
+    && python -m pip check
 
 EXPOSE 8000
 
