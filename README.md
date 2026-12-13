@@ -35,7 +35,7 @@ Public uploads accept CSV or structured JSON containing equipment baselines and 
 - **P1 — Concurrent PostgreSQL Security Testing**: Multi-threaded race tests verifying atomic conditional SQL `UPDATE ... WHERE token_used_at IS NULL` single-use magic-link enforcement and cross-tenant isolation (runs against `TEST_POSTGRES_URL` in CI and local SQLite).
 - **P1 — Alembic Migrations**: `alembic.ini`, `alembic/env.py`, and `alembic/versions/0001_initial_cfr84_schema.py` covering all 6 tables.
 - **P1 — Public Scanner Rate Limiting & Size Caps**: Sliding-window per-IP rate limiting (`429` + `Retry-After`) and strict request size / item count caps (`413` on >1MB payload, >200 circuits, or >500 invoices).
-- **P1 — Direct Dependency Pins & Vulnerability Scanning**: `requirements.lock` (direct pins, not a complete hash lock) + `.github/workflows/ci.yml` running PostgreSQL 16, Alembic upgrade/downgrade, targeted `ruff`, `pytest`, and `pip-audit`.
+- **P1 — Locked Dependencies & Vulnerability Scanning**: the hash-checked runtime in `requirements.lock` + `.github/workflows/ci.yml` running PostgreSQL 16, Alembic upgrade/downgrade, targeted `ruff`, `pytest`, and `pip-audit`.
 - **P2 — OAuth2 Token Refresh & Operational Monitoring**: `tenant_oauth_tokens` + `QBOClient.ensure_fresh_access_token()`, `/health/ready`, and Prometheus `/metrics`.
 - **P2 — $49/site/month Stripe Billing**: `cfr84_gate/billing.py`, `tenant_subscriptions`, `POST /billing/checkout-session`, `GET /billing/status`, and `POST /webhooks/stripe` with `Stripe-Signature` HMAC-SHA256 verification.
 
@@ -55,7 +55,7 @@ uvicorn cfr84_gate.api:app --reload
 
 ## Validation
 
-Local regression tests run on SQLite; fresh SQLite migration upgrade and schema comparison passed. CI includes a PostgreSQL service and vulnerability audit; no remote result is claimed. The direct dependency pins are not a complete reproducible lock.
+Local regression tests run on SQLite; fresh SQLite migration upgrade and schema comparison passed. CI includes a PostgreSQL service and audits the exact hashed runtime lock used by Docker. See [CI runs](https://github.com/SativusCrocus/cfr84-gate/actions) for verified results.
 
 ## Deployment gates
 
@@ -66,3 +66,14 @@ Local regression tests run on SQLite; fresh SQLite migration upgrade and schema 
 - Obtain sign-off via [regulatory validation protocol](docs/REGULATORY_VALIDATION_PROTOCOL.md).
 
 See [security policy](SECURITY.md) and [architecture](docs/ARCHITECTURE.md).
+
+
+## Dependency maintenance
+
+Dependabot opens grouped weekly updates for the Python manifest and GitHub Actions. It does not maintain the custom `requirements.lock`. For Python dependency changes, regenerate and commit the lock before merging:
+
+```sh
+uv pip compile --universal --python-version 3.11 --no-python-downloads --generate-hashes --upgrade pyproject.toml -o requirements.lock
+```
+
+CI runs pip-audit directly against the hashed lock on pull requests and main pushes. GitHub's native Dependency Review is not configured because its dependency graph endpoint is unavailable to the repository workflow. Updates are not auto-merged.
