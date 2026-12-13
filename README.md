@@ -76,4 +76,4 @@ Dependabot opens grouped weekly updates for the Python manifest and GitHub Actio
 uv pip compile --universal --python-version 3.11 --no-python-downloads --generate-hashes --upgrade pyproject.toml -o requirements.lock
 ```
 
-Dependency Review checks pull requests for high- and critical-severity advisories in GitHub's dependency graph. Its coverage depends on the dependencies GitHub recognizes or has been sent; it is not a scan of every entry in the custom lock. Updates are not auto-merged.
+CI runs pip-audit directly against the hashed lock on pull requests and main pushes. GitHub's native Dependency Review is not configured because its dependency graph endpoint is unavailable to the repository workflow. Updates are not auto-merged.
